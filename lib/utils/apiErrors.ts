@@ -41,3 +41,7 @@ export const getApiErrorMessage = (error: unknown, fallback: string): string => 
 
   return fallback;
 };
+
+/** Route absente du serveur (NestJS : 404 « Cannot POST /… »), et non ressource introuvable. */
+export const isMissingRouteError = (error: unknown): boolean =>
+  getApiErrorStatus(error) === 404 && /^Cannot (GET|POST|PUT|PATCH|DELETE) \//.test(getApiErrorMessage(error, ""));

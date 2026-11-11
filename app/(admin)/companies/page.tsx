@@ -1,464 +1,179 @@
 "use client";
 
-// ─── Module : Entreprises & Partenaires ────────────────────────────────────
-// Gère les entreprises propriétaires de flottes de véhicules.
-// Comme il n'existe pas d'API dédiée, on combine :
-//   • useGetUsersQuery  → conducteurs réels
-//   • useGetAllTripsQuery → trajets pour statistiques
-//   • PARTNER_COMPANIES → données statiques des entreprises partenaires
-
-import { useMemo, useState } from "react";
-import { Building2, Car, Users, TrendingUp, Phone, Search } from "lucide-react";
-import { useGetUsersQuery } from "@/lib/features/users/usersApi";
-import { useGetAllTripsQuery } from "@/lib/features/trips/tripsApi";
+import { useState } from "react";
+import { Building2, CheckCircle2, Plus, RefreshCw, ShieldCheck, Trash2, UserPlus } from "lucide-react";
+import { confirmAction, notify } from "@/app/components/ui/Feedback";
+import { Skeleton } from "@/app/components/ui/Skeleton";
+import { isAdminRole } from "@/lib/features/auth/adminRoles";
+import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
+import {
+  useActivatePartnerOrganizationMutation,
+  useGetCompanyOrganizationsQuery,
+  useGetPartnerOrganizationMembersQuery,
+  useRemoveCompanyManagerMutation,
+  type FieldAgent,
+  type PartnerOrganization,
+} from "@/lib/features/partners/fieldAgentsApi";
+import { getApiErrorMessage, isMissingRouteError } from "@/lib/utils/apiErrors";
+import { initials } from "../terrain-agents/utils";
 import shared from "../styles/page.module.css";
+import styles from "../espaces-partenaires/partner-spaces.module.css";
+import form from "../terrain-agents/field-agents.module.css";
+import own from "./companies.module.css";
+import { AddManagerDialog, CreateCompanyDialog, MANAGER_ROLE_LABEL, SERVER_PENDING } from "./CompanyDialogs";
 
-// ─── Types ─────────────────────────────────────────────────────────────────
+const STATUS: Record<string, string> = { PROSPECT: "À examiner", ACTIVE: "Actif", SUSPENDED: "Suspendu", CLOSED: "Fermé" };
+const TYPES: Record<string, string> = { AFFILIATE: "Affiliation", FLEET_OWNER: "Flotte" };
+const MANAGER_ROLES = ["ORG_ADMIN", "ORG_MANAGER"];
 
-type CompanyStatus = "active" | "pending" | "inactive";
-
-interface PartnerCompany {
-  id: string;
-  name: string;
-  type: string;
-  contact: string;
-  zone: string;
-  vehicles: number;
-  drivers: number;
-  status: CompanyStatus;
-  joinedAt: string;
+function StatusBadge({ status }: { status: string }) {
+  const tone = status === "ACTIVE" ? shared.badgeSuccess : status === "PROSPECT" ? shared.badgeWarning : shared.badgeDanger;
+  return <span className={shared.badge + " " + tone}>{STATUS[status] ?? status}</span>;
 }
-
-// ─── Données statiques des entreprises partenaires ─────────────────────────
-
-const PARTNER_COMPANIES: PartnerCompany[] = [
-  {
-    id: "cmp-001",
-    name: "Taxi Express SARL",
-    type: "Flotte VTC",
-    contact: "+243 81 111 2222",
-    zone: "Gombe",
-    vehicles: 8,
-    drivers: 6,
-    status: "active",
-    joinedAt: "2024-03-15",
-  },
-  {
-    id: "cmp-002",
-    name: "Transport Kivu SA",
-    type: "Covoiturage entreprise",
-    contact: "+243 82 222 3333",
-    zone: "Ngaliema",
-    vehicles: 12,
-    drivers: 10,
-    status: "active",
-    joinedAt: "2024-05-20",
-  },
-  {
-    id: "cmp-003",
-    name: "Congo Mobility",
-    type: "Flotte mixte",
-    contact: "+243 83 333 4444",
-    zone: "Limete",
-    vehicles: 5,
-    drivers: 5,
-    status: "pending",
-    joinedAt: "2024-08-10",
-  },
-  {
-    id: "cmp-004",
-    name: "Kinshasa Fleet",
-    type: "VTC premium",
-    contact: "+243 84 444 5555",
-    zone: "Gombe",
-    vehicles: 15,
-    drivers: 13,
-    status: "active",
-    joinedAt: "2024-01-08",
-  },
-  {
-    id: "cmp-005",
-    name: "Transport Rapide SPRL",
-    type: "Covoiturage",
-    contact: "+243 85 555 6666",
-    zone: "Bandalungwa",
-    vehicles: 3,
-    drivers: 3,
-    status: "inactive",
-    joinedAt: "2024-06-30",
-  },
-];
-
-// ─── Libellés des statuts ──────────────────────────────────────────────────
-
-const STATUS_LABELS: Record<CompanyStatus, string> = {
-  active: "Actif",
-  pending: "En attente",
-  inactive: "Inactif",
-};
-
-// ─── Utilitaire : formatage de date ────────────────────────────────────────
-
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString("fr-FR", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
-
-// ─── Composant principal ────────────────────────────────────────────────────
 
 export default function CompaniesPage() {
-  // Récupération des conducteurs pour enrichir les statistiques globales
-  const { data: driversData } = useGetUsersQuery({
-    role: "driver",
-    limit: 50,
-  });
+  const { data: profile, isLoading: profileLoading } = useGetCurrentUserProfileQuery();
+  const canManage = isAdminRole(profile?.user.role) && !profile?.user.passwordChangeRequired;
+  const { data, isLoading, isFetching, error, refetch } = useGetCompanyOrganizationsQuery(undefined, { skip: !canManage, pollingInterval: 60_000, refetchOnFocus: true });
+  const [approve, { isLoading: approving }] = useActivatePartnerOrganizationMutation();
+  const [removeManager] = useRemoveCompanyManagerMutation();
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [addingManager, setAddingManager] = useState(false);
+  const [removingId, setRemovingId] = useState("");
+  const companies = data?.items ?? [];
+  const needle = search.trim().toLocaleLowerCase("fr-FR");
+  const filtered = companies.filter((company) =>
+    (statusFilter === "ALL" || company.status === statusFilter) &&
+    (!needle || company.displayName.toLocaleLowerCase("fr-FR").includes(needle) ||
+      company.legalName?.toLocaleLowerCase("fr-FR").includes(needle)),
+  ).sort((a, b) => Number(b.status === "PROSPECT") - Number(a.status === "PROSPECT"));
+  const selected = filtered.find((company) => company.id === selectedId) ?? filtered[0];
+  const { currentData: members, isFetching: membersLoading, error: membersError } = useGetPartnerOrganizationMembersQuery(
+    selected?.id ?? "", { skip: !canManage || !selected },
+  );
+  const memberIds = members?.items.map((member) => member.userId) ?? [];
+  const canEditManagers = !!selected && !["CLOSED"].includes(selected.status);
 
-  // Récupération des trajets pour contextualisation (non affiché directement)
-  const { data: tripsData } = useGetAllTripsQuery({ page: 1, limit: 50 });
-
-  // ── Filtres locaux ──────────────────────────────────────────────────────
-  const [statusFilter, setStatusFilter] = useState<"all" | CompanyStatus>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-
-  // ── KPIs calculés depuis les données statiques ──────────────────────────
-  const kpis = useMemo(() => {
-    const actives = PARTNER_COMPANIES.filter((c) => c.status === "active");
-    const totalVehicles = PARTNER_COMPANIES.reduce(
-      (sum, c) => sum + c.vehicles,
-      0
-    );
-    const totalDrivers = PARTNER_COMPANIES.reduce(
-      (sum, c) => sum + c.drivers,
-      0
-    );
-    return {
-      activeCompanies: actives.length,
-      totalVehicles,
-      totalDrivers,
-    };
-  }, []);
-
-  // ── Filtre + recherche ──────────────────────────────────────────────────
-  const filteredCompanies = useMemo(() => {
-    return PARTNER_COMPANIES.filter((company) => {
-      const matchesStatus =
-        statusFilter === "all" || company.status === statusFilter;
-      const query = searchQuery.toLowerCase();
-      const matchesSearch =
-        query === "" ||
-        company.name.toLowerCase().includes(query) ||
-        company.zone.toLowerCase().includes(query) ||
-        company.type.toLowerCase().includes(query);
-      return matchesStatus && matchesSearch;
+  async function activate(company: PartnerOrganization) {
+    if (company.status !== "PROSPECT" || approving) return;
+    const accepted = await confirmAction({
+      title: "Valider cette entreprise ?",
+      message: "« " + company.displayName + " » et ses catégories demandées deviendront actives. Les modules Flotte et Affiliation ne sont pas encore disponibles dans le portail.",
+      confirmLabel: "Valider l’espace",
     });
-  }, [statusFilter, searchQuery]);
-
-  // ── Classe badge selon le statut ────────────────────────────────────────
-  function getBadgeClass(status: CompanyStatus): string {
-    switch (status) {
-      case "active":
-        return `${shared.badge} ${shared.badgeSuccess}`;
-      case "pending":
-        return `${shared.badge} ${shared.badgeWarning}`;
-      case "inactive":
-      default:
-        return shared.badge; // badge gris (défaut)
+    if (!accepted) return;
+    try {
+      await approve(company.id).unwrap();
+      setStatusFilter("ALL");
+      setSelectedId(company.id);
+      notify("L’espace « " + company.displayName + " » est actif.", "success");
+    } catch (err) {
+      notify(getApiErrorMessage(err, "Validation impossible."), "error");
     }
   }
 
-  // ── Handler : action Détails ────────────────────────────────────────────
-  function handleDetails(company: PartnerCompany) {
-    console.log("[Companies] Détails demandés pour :", company);
+  async function detach(company: PartnerOrganization, member: FieldAgent) {
+    const name = member.name || member.phone || "Cette personne";
+    const accepted = await confirmAction({
+      title: "Retirer de l’entreprise ?",
+      message: `${name} n’aura plus accès à l’espace « ${company.displayName} » sur le portail partenaire. Son compte Zwanga reste actif et peut être rattaché à nouveau.`,
+      confirmLabel: "Retirer",
+      tone: "danger",
+    });
+    if (!accepted) return;
+    setRemovingId(member.userId);
+    try {
+      await removeManager({ organizationId: company.id, userId: member.userId }).unwrap();
+      notify(`${name} a été retiré de « ${company.displayName} ».`, "success");
+    } catch (err) {
+      notify(isMissingRouteError(err) ? SERVER_PENDING : getApiErrorMessage(err, "Retrait impossible."), "error");
+    } finally {
+      setRemovingId("");
+    }
   }
 
-  // ── Rendu ───────────────────────────────────────────────────────────────
-  return (
-    <div className={shared.page}>
-      {/* ── Titre principal ─────────────────────────────────────────────── */}
-      <h1>Entreprises et partenaires</h1>
+  if (profileLoading) return <div className={shared.page}><Skeleton height={32} width={260} /><Skeleton height={200} radius="var(--radius-lg)" /></div>;
+  if (!canManage) return <div className={shared.page}><h1>Entreprises partenaires</h1><section className={shared.section}>
+    <ShieldCheck size={24} aria-hidden="true" /><h2>Accès réservé</h2>
+    <p className={shared.mutedText}>{profile?.user.passwordChangeRequired ? "Changez d’abord votre mot de passe." : "Cette page est réservée aux administrateurs Zwanga."}</p>
+  </section></div>;
 
-      {/* ── Section KPIs ────────────────────────────────────────────────── */}
-      <section className={shared.section}>
-        <div className={shared.grid}>
-          {/* KPI : Entreprises actives */}
-          <div className={shared.card}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "0.75rem",
-                marginBottom: "0.5rem",
-              }}
-            >
-              <Building2
-                size={20}
-                style={{ color: "var(--color-primary)" }}
-              />
-              <span className={shared.mutedText}>Entreprises actives</span>
-            </div>
-            <p style={{ fontSize: "1.75rem", fontWeight: 700, margin: 0 }}>
-              {kpis.activeCompanies}
-            </p>
-            <span className={shared.mutedText}>
-              sur {PARTNER_COMPANIES.length} partenaires
-            </span>
-          </div>
-
-          {/* KPI : Véhicules de flotte */}
-          <div className={shared.card}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "0.75rem",
-                marginBottom: "0.5rem",
-              }}
-            >
-              <Car size={20} style={{ color: "var(--color-primary)" }} />
-              <span className={shared.mutedText}>Véhicules de flotte</span>
-            </div>
-            <p style={{ fontSize: "1.75rem", fontWeight: 700, margin: 0 }}>
-              {kpis.totalVehicles}
-            </p>
-            <span className={shared.mutedText}>
-              véhicules enregistrés
-            </span>
-          </div>
-
-          {/* KPI : Conducteurs partenaires */}
-          <div className={shared.card}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "0.75rem",
-                marginBottom: "0.5rem",
-              }}
-            >
-              <Users size={20} style={{ color: "var(--color-primary)" }} />
-              <span className={shared.mutedText}>Conducteurs partenaires</span>
-            </div>
-            <p style={{ fontSize: "1.75rem", fontWeight: 700, margin: 0 }}>
-              {kpis.totalDrivers}
-            </p>
-            <span className={shared.mutedText}>
-              {driversData?.total
-                ? `/ ${driversData.total} conducteurs sur la plateforme`
-                : "conducteurs affiliés"}
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Section Tableau des entreprises ─────────────────────────────── */}
-      <section className={shared.section}>
-        <div className={shared.sectionHeader}>
-          <h2>Liste des entreprises partenaires</h2>
-          <span className={shared.mutedText}>
-            {filteredCompanies.length} entreprise
-            {filteredCompanies.length !== 1 ? "s" : ""} affichée
-            {filteredCompanies.length !== 1 ? "s" : ""}
-          </span>
-        </div>
-
-        {/* ── Barre de filtres ─────────────────────────────────────────── */}
-        <div className={shared.toolbar}>
-          {/* Recherche par nom / zone / type */}
-          <div className={shared.filterField}>
-            <label className={shared.filterLabel} htmlFor="company-search">
-              <Search size={14} style={{ marginRight: "0.25rem" }} />
-              Rechercher
-            </label>
-            <input
-              id="company-search"
-              type="text"
-              className={shared.filterSearch}
-              placeholder="Nom, zone, type…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
-
-          {/* Filtre par statut */}
-          <div className={shared.filterField}>
-            <label className={shared.filterLabel} htmlFor="status-filter">
-              Statut
-            </label>
-            <select
-              id="status-filter"
-              className={shared.filterSearch}
-              value={statusFilter}
-              onChange={(e) =>
-                setStatusFilter(e.target.value as "all" | CompanyStatus)
-              }
-            >
-              <option value="all">Tous</option>
-              <option value="active">Actif</option>
-              <option value="pending">En attente</option>
-              <option value="inactive">Inactif</option>
-            </select>
-          </div>
-        </div>
-
-        {/* ── Tableau ──────────────────────────────────────────────────── */}
-        {filteredCompanies.length === 0 ? (
-          <div className={shared.emptyState}>
-            <Building2 size={40} />
-            <p>Aucune entreprise ne correspond à votre recherche.</p>
-          </div>
-        ) : (
-          <div className={shared.tableWrapper}>
-            <table className={shared.table}>
-              <thead>
-                <tr>
-                  <th>Entreprise</th>
-                  <th>Type</th>
-                  <th>Zone</th>
-                  <th>Véhicules</th>
-                  <th>Conducteurs</th>
-                  <th>Statut</th>
-                  <th>Membre depuis</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredCompanies.map((company) => (
-                  <tr key={company.id}>
-                    {/* Entreprise : nom + contact */}
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{company.name}</div>
-                      <div
-                        className={shared.mutedText}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "0.25rem",
-                          marginTop: "0.2rem",
-                          fontSize: "0.8rem",
-                        }}
-                      >
-                        <Phone size={11} />
-                        {company.contact}
-                      </div>
-                    </td>
-
-                    {/* Type de flotte */}
-                    <td>
-                      <span className={shared.mutedText}>{company.type}</span>
-                    </td>
-
-                    {/* Zone d'activité */}
-                    <td>{company.zone}</td>
-
-                    {/* Nombre de véhicules */}
-                    <td>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "0.35rem",
-                        }}
-                      >
-                        <Car
-                          size={14}
-                          style={{ color: "var(--color-text-muted)" }}
-                        />
-                        {company.vehicles}
-                      </div>
-                    </td>
-
-                    {/* Nombre de conducteurs */}
-                    <td>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "0.35rem",
-                        }}
-                      >
-                        <Users
-                          size={14}
-                          style={{ color: "var(--color-text-muted)" }}
-                        />
-                        {company.drivers}
-                      </div>
-                    </td>
-
-                    {/* Badge de statut */}
-                    <td>
-                      <span className={getBadgeClass(company.status)}>
-                        {STATUS_LABELS[company.status]}
-                      </span>
-                    </td>
-
-                    {/* Date d'adhésion */}
-                    <td className={shared.mutedText}>
-                      {formatDate(company.joinedAt)}
-                    </td>
-
-                    {/* Actions */}
-                    <td>
-                      <button
-                        className={shared.secondaryButton}
-                        onClick={() => handleDetails(company)}
-                        title={`Voir les détails de ${company.name}`}
-                      >
-                        Détails
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {/* ── Section d'aide / note informative ───────────────────────────── */}
-      <section className={shared.section}>
-        <div className={shared.card}>
-          <div
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: "0.75rem",
-            }}
-          >
-            <TrendingUp
-              size={20}
-              style={{
-                color: "var(--color-primary)",
-                flexShrink: 0,
-                marginTop: "0.1rem",
-              }}
-            />
-            <div>
-              <p style={{ fontWeight: 600, marginBottom: "0.4rem" }}>
-                À propos de ce module
-              </p>
-              <p className={shared.mutedText} style={{ margin: 0 }}>
-                Ce module présente les entreprises et partenaires propriétaires
-                de flottes de véhicules enregistrés sur la plateforme Zwanga.
-                Les données affichées combinent les informations contractuelles
-                statiques et les conducteurs actifs récupérés via l'API.
-              </p>
-              <p
-                className={shared.mutedText}
-                style={{ marginTop: "0.5rem", marginBottom: 0 }}
-              >
-                <strong style={{ color: "var(--color-warning)" }}>
-                  Note&nbsp;:
-                </strong>{" "}
-                La gestion complète des contrats et des tarifs négociés sera
-                disponible dans une prochaine mise à jour.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+  return <div className={shared.page}>
+    <header className={styles.header}>
+      <div><h1>Entreprises partenaires</h1><p className={shared.mutedText}>Entreprises créées par Zwanga ou inscrites depuis le portail partenaire, avec leurs responsables. Les équipes terrain sont gérées séparément.</p></div>
+      <div className={own.headerActions}>
+        <button type="button" className={shared.secondaryButton} onClick={() => refetch()} disabled={isFetching}><RefreshCw size={16} aria-hidden="true" />Actualiser</button>
+        <button type="button" className={shared.primaryButton} onClick={() => setCreating(true)}><Plus size={16} aria-hidden="true" />Nouvelle entreprise</button>
+      </div>
+    </header>
+    <div className={styles.summary}>
+      <div><span>À valider</span><strong>{companies.filter((company) => company.status === "PROSPECT").length}</strong></div>
+      <div><span>Actives</span><strong>{companies.filter((company) => company.status === "ACTIVE").length}</strong></div>
+      <div><span>Entreprises affichées</span><strong>{companies.length}</strong></div>
     </div>
-  );
+    {error && <p role="alert" className={styles.error}>{getApiErrorMessage(error, "Chargement des entreprises impossible.")}</p>}
+    <section className={shared.section}>
+      <div className={shared.sectionHeader}>
+        <div><h2>Entreprises</h2>{data && data.total > companies.length && <p className={shared.mutedText}>Les 200 plus récentes sur {data.total} sont affichées.</p>}</div>
+        <Building2 size={24} aria-hidden="true" />
+      </div>
+      <div className={styles.filters}>
+        <label>Rechercher<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nom commercial ou raison sociale" /></label>
+        <label>Statut<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+          <option value="ALL">Tous</option><option value="PROSPECT">À valider</option><option value="ACTIVE">Actives</option><option value="SUSPENDED">Suspendues</option><option value="CLOSED">Fermées</option>
+        </select></label>
+      </div>
+      {isLoading ? <Skeleton height={250} radius="var(--radius-lg)" /> : !error && !filtered.length ? <p className={styles.empty}>{companies.length ? "Aucune entreprise ne correspond aux filtres." : "Aucune entreprise pour le moment. Créez la première avec « Nouvelle entreprise »."}</p> : !error && <div className={styles.content}>
+        <div className={shared.tableWrapper}><table className={`${shared.table} ${own.table}`}>
+          <thead><tr><th>Entreprise</th><th>Catégories</th><th>Statut</th><th>Créée le</th></tr></thead>
+          <tbody>{filtered.map((company) => <tr key={company.id} className={selected?.id === company.id ? styles.selectedRow : undefined}>
+            <td><button type="button" className={styles.nameButton} aria-pressed={selected?.id === company.id} onClick={() => setSelectedId(company.id)}>{company.displayName}</button><small className={styles.legalType}>{company.legalName || "Raison sociale non fournie"}</small></td>
+            <td>{company.partnerTypes.map((type) => TYPES[type.type] ?? type.type).join(" · ")}</td>
+            <td><StatusBadge status={company.status} /></td>
+            <td>{company.createdAt ? new Date(company.createdAt).toLocaleDateString("fr-FR") : "—"}</td>
+          </tr>)}</tbody>
+        </table></div>
+        {selected && <aside className={styles.details} aria-label={"Détails de " + selected.displayName}>
+          <div className={styles.detailsHeader}><div><small>Entreprise sélectionnée</small><h3>{selected.displayName}</h3></div><StatusBadge status={selected.status} /></div>
+          <dl className={styles.facts}><div><dt>Raison sociale</dt><dd>{selected.legalName || "Non renseignée"}</dd></div><div><dt>Identifiant</dt><dd className={styles.identifier}>{selected.id}</dd></div></dl>
+          <div className={styles.block}><h4>Catégories</h4><ul>{selected.partnerTypes.map((type) => <li key={type.type}><span>{TYPES[type.type] ?? type.type}</span><small>{type.status === "ACTIVE" ? "Actif" : "Demandé"}</small></li>)}</ul></div>
+          <div className={styles.block}>
+            <div className={own.blockHead}>
+              <h4>Responsables et gestionnaires</h4>
+              {canEditManagers && <button type="button" className={own.addButton} onClick={() => setAddingManager(true)}><UserPlus size={15} aria-hidden="true" />Rattacher</button>}
+            </div>
+            {membersLoading ? <p className={shared.mutedText}>Chargement…</p>
+              : membersError ? <p role="alert" className={styles.error}>{getApiErrorMessage(membersError, "Lecture des membres impossible.")}</p>
+              : members?.items.length ? <ul className={own.managers}>{members.items.map((member) => {
+                const name = member.name || member.phone || "Sans nom";
+                const removable = canEditManagers && MANAGER_ROLES.includes(member.role);
+                return <li key={member.userId} className={own.manager}>
+                  <span className={form.avatar} aria-hidden="true">{initials(name)}</span>
+                  <span className={own.managerMain}><strong>{name}</strong><small>{member.phone ?? "Sans téléphone"}</small></span>
+                  <span className={member.role === "ORG_ADMIN" ? `${own.roleTag} ${own.roleTagLead}` : own.roleTag}>{MANAGER_ROLE_LABEL[member.role] ?? member.role}</span>
+                  {removable && <button type="button" className={form.iconButton} aria-label={`Retirer ${name}`} title="Retirer de l’entreprise" disabled={removingId === member.userId} onClick={() => detach(selected, member)}><Trash2 size={16} /></button>}
+                </li>;
+              })}</ul>
+              : <p className={own.emptyManagers}>Aucun responsable : rattachez la personne qui gérera l’espace de l’entreprise.</p>}
+          </div>
+          {selected.status === "PROSPECT" && <button type="button" className={shared.primaryButton} disabled={approving} onClick={() => activate(selected)}><CheckCircle2 size={16} aria-hidden="true" />{approving ? "Validation…" : "Valider cette entreprise"}</button>}
+          <p className={styles.note}>Les modules Flotte et Affiliation seront ajoutés au portail séparément. Les responsables se connectent au portail partenaire avec leur téléphone et leur PIN Zwanga.</p>
+        </aside>}
+      </div>}
+    </section>
+
+    {creating && <CreateCompanyDialog
+      onClose={() => setCreating(false)}
+      onCreated={(company) => { setSearch(""); setStatusFilter("ALL"); setSelectedId(company.id); notify(`L’entreprise « ${company.displayName} » est créée et active.`, "success"); }}
+    />}
+    {addingManager && selected && <AddManagerDialog
+      company={selected}
+      memberIds={memberIds}
+      onClose={() => setAddingManager(false)}
+      onAdded={(text) => notify(text, "success")}
+    />}
+  </div>;
 }

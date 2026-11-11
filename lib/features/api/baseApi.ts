@@ -94,6 +94,7 @@ export const baseApi = createApi({
     "Notifications",
     "AdminProfile",
     "StoreManagement",
+    "FieldAgents",
   ],
   endpoints: () => ({}),
 });

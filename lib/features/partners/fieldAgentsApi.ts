@@ -1,0 +1,93 @@
+import { baseApi } from "../api/baseApi";
+
+export type FieldOrganization = { id: string; displayName: string; status: string; partnerTypes: { type: string; status: string }[]; createdAt?: string };
+export type FieldAgent = { userId: string; name: string; phone: string | null; role: string; target: number | null; zones?: string[] };
+export type FieldDailyReport = { id: string; agentId: string; reportDate: string; contactsCount: number; zone: string | null; summary: string; obstacles: string | null; updatedAt: string };
+export type FieldTeam = {
+  organization: { id: string; displayName: string; status: string };
+  myRole: string;
+  members: { userId: string; name: string; role: string; zones: string[] }[];
+  performance: { period: string; agents: number; contacted: number; registered: number; kycApproved: number; readyToDrive: number; firstTrips: number; targetGoal: number | null; targetsDefined: number };
+};
+export type PartnerOrganization = FieldOrganization & { legalType: string; legalName: string | null };
+/** Compte rattache a un espace : utilisateur existant (profil et PIN inchanges) ou nouveau compte. */
+export type AccountChoice =
+  | { accountMode: "existing"; userId: string }
+  | { accountMode: "new"; phone: string; firstName: string; lastName: string; initialPin: string };
+export type CreateFieldAgentPayload = { organizationId: string; role: "FIELD_AGENT" | "FIELD_SUPERVISOR" } & AccountChoice;
+export type CompanyActivity = "FLEET_OWNER" | "AFFILIATE";
+export type CompanyManagerRole = "ORG_ADMIN" | "ORG_MANAGER";
+export type CreateCompanyPayload = { displayName: string; legalName?: string; partnerTypes: CompanyActivity[] };
+export type AddCompanyManagerPayload = { organizationId: string; role: CompanyManagerRole } & AccountChoice;
+
+export const fieldAgentsApi = baseApi.injectEndpoints({
+  endpoints: (builder) => ({
+    getFieldOrganizations: builder.query<{ items: PartnerOrganization[] }, void>({
+      query: () => "/partners/admin/organizations?scope=FIELD",
+      providesTags: ["FieldAgents"],
+    }),
+    getPartnerOrganizations: builder.query<{ items: PartnerOrganization[]; total: number }, void>({
+      query: () => "/partners/admin/organizations?scope=PARTNER",
+      providesTags: ["FieldAgents"],
+    }),
+    getCompanyOrganizations: builder.query<{ items: PartnerOrganization[]; total: number }, void>({
+      query: () => "/partners/admin/organizations?scope=COMPANY",
+      providesTags: ["FieldAgents"],
+    }),
+    getPartnerOrganizationMembers: builder.query<{ items: FieldAgent[] }, string>({
+      query: (organizationId) => `/partners/admin/organizations/${encodeURIComponent(organizationId)}/members`,
+      providesTags: ["FieldAgents"],
+    }),
+    activatePartnerOrganization: builder.mutation<{ id: string; status: string; partnerTypes: { type: string; status: string }[] }, string>({
+      query: (organizationId) => ({ url: `/partners/admin/organizations/${encodeURIComponent(organizationId)}/activate`, method: "POST" }),
+      invalidatesTags: ["FieldAgents"],
+    }),
+    // Entreprises creees par Zwanga : routes B6 a B8 de zwanga-partner/docs/integration-zwanga-backend.md.
+    createCompanyOrganization: builder.mutation<PartnerOrganization, CreateCompanyPayload>({
+      query: (body) => ({ url: "/partners/admin/organizations", method: "POST", body }),
+      invalidatesTags: ["FieldAgents"],
+    }),
+    addCompanyManager: builder.mutation<FieldAgent, AddCompanyManagerPayload>({
+      query: ({ organizationId, ...body }) => ({ url: `/partners/admin/organizations/${encodeURIComponent(organizationId)}/managers`, method: "POST", body }),
+      invalidatesTags: ["FieldAgents", { type: "Users", id: "LIST" }],
+    }),
+    removeCompanyManager: builder.mutation<{ ok: boolean }, { organizationId: string; userId: string }>({
+      query: ({ organizationId, userId }) => ({ url: `/partners/admin/organizations/${encodeURIComponent(organizationId)}/managers/${encodeURIComponent(userId)}`, method: "DELETE" }),
+      invalidatesTags: ["FieldAgents"],
+    }),
+    getFieldMembers: builder.query<{ items: FieldAgent[] }, { organizationId: string; period: string }>({
+      query: ({ organizationId, period }) => `/partners/admin/organizations/${organizationId}/members?period=${encodeURIComponent(period)}`,
+      providesTags: ["FieldAgents"],
+    }),
+    getAdminFieldReports: builder.query<{ items: FieldDailyReport[] }, string>({
+      query: (organizationId) => `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/reports`,
+      providesTags: ["FieldAgents"],
+    }),
+    getAdminFieldTeam: builder.query<FieldTeam, string>({
+      query: (organizationId) => `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/team`,
+      providesTags: ["FieldAgents"],
+    }),
+    setFieldZones: builder.mutation<{ agentId: string; zones: string[] }, { organizationId: string; agentId: string; zones: string[] }>({
+      query: ({ organizationId, agentId, zones }) => ({ url: `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/agents/${encodeURIComponent(agentId)}/zones`, method: "PUT", body: { zones } }),
+      invalidatesTags: ["FieldAgents"],
+    }),
+    createFieldOrganization: builder.mutation<FieldOrganization, { displayName: string }>({
+      query: (body) => ({ url: "/partners/admin/field/organizations", method: "POST", body }),
+      invalidatesTags: ["FieldAgents"],
+    }),
+    createFieldAgent: builder.mutation<FieldAgent, CreateFieldAgentPayload>({
+      query: ({ organizationId, ...body }) => ({ url: `/partners/admin/organizations/${organizationId}/field/agents`, method: "POST", body }),
+      invalidatesTags: ["FieldAgents", { type: "Users", id: "LIST" }],
+    }),
+    removeFieldAgent: builder.mutation<{ ok: boolean }, { organizationId: string; userId: string }>({
+      query: ({ organizationId, userId }) => ({ url: `/partners/admin/organizations/${organizationId}/field/agents/${userId}`, method: "DELETE" }),
+      invalidatesTags: ["FieldAgents"],
+    }),
+    setFieldTarget: builder.mutation<unknown, { organizationId: string; agentId: string; period: string; goal: number }>({
+      query: ({ organizationId, agentId, period, goal }) => ({ url: `/partners/admin/organizations/${organizationId}/field/targets/${agentId}`, method: "PUT", body: { period, goal } }),
+      invalidatesTags: ["FieldAgents"],
+    }),
+  }),
+});
+
+export const { useGetFieldOrganizationsQuery, useGetPartnerOrganizationsQuery, useGetCompanyOrganizationsQuery, useGetPartnerOrganizationMembersQuery, useActivatePartnerOrganizationMutation, useCreateCompanyOrganizationMutation, useAddCompanyManagerMutation, useRemoveCompanyManagerMutation, useGetFieldMembersQuery, useLazyGetFieldMembersQuery, useGetAdminFieldReportsQuery, useGetAdminFieldTeamQuery, useSetFieldZonesMutation, useCreateFieldOrganizationMutation, useCreateFieldAgentMutation, useRemoveFieldAgentMutation, useSetFieldTargetMutation } = fieldAgentsApi;

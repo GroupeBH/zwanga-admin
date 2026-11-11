@@ -1,0 +1,83 @@
+/* Entreprises : creation, responsables et gestionnaires. */
+
+/* Quatre colonnes : tiennent a cote du panneau de details sans defilement horizontal. */
+table.table { min-width: 560px; }
+
+.headerActions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.optional { color: var(--color-text-muted); font-weight: 500; }
+
+.created {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.09);
+  font-size: 0.88rem;
+}
+.created svg { flex: none; margin-top: 1px; color: var(--color-success, #16a34a); }
+.created strong { display: block; margin-bottom: 2px; }
+.created p { margin: 0; color: var(--color-text-muted); }
+
+.added { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.added li { display: flex; align-items: center; gap: 10px; font-size: 0.86rem; }
+.added li svg { flex: none; color: var(--color-primary); }
+.added small { color: var(--color-text-muted); }
+
+.blockHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.blockHead h4 { margin: 0; }
+
+.addButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-panel);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.addButton:hover:not(:disabled) { border-color: var(--color-primary); color: var(--color-primary); }
+.addButton:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--color-focus); }
+.addButton:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.managers { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.manager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background: var(--color-panel);
+}
+.managerMain { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.managerMain strong { font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.managerMain small { color: var(--color-text-muted); font-size: 0.78rem; }
+.roleTag {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--color-subtle);
+  color: var(--color-text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.roleTagLead { background: rgba(255, 122, 0, 0.13); color: var(--color-primary-strong); }
+
+.emptyManagers {
+  margin: 0;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--color-border-strong);
+  color: var(--color-text-muted);
+  font-size: 0.85rem;
+  text-align: center;
+}
