@@ -1,0 +1,79 @@
+/* Crédit matériel : candidatures, contrats, offre et remise. */
+
+.headerActions { display: flex; flex-wrap: wrap; gap: 10px; }
+.statusFilter { flex: 0 1 260px !important; }
+
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.summary > div { display: flex; flex-direction: column; gap: 7px; padding: 16px 18px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-panel); box-shadow: var(--shadow-card); }
+.summary span { color: var(--color-text-muted); font-size: 0.85rem; }
+.summary strong { color: var(--color-text); font-size: 1.5rem; line-height: 1.1; }
+
+table.table { min-width: 560px; }
+.notes { max-width: 320px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.86rem; }
+.dueSmall { display: block; margin-top: 3px; color: var(--color-warning, #b45309); font-size: 0.76rem; }
+
+.progress { display: flex; flex-direction: column; gap: 8px; }
+.progress p { margin: 0; font-size: 0.88rem; }
+.progressBar { height: 10px; border-radius: 999px; background: var(--color-border); overflow: hidden; }
+.progressBar span { display: block; height: 100%; border-radius: 999px; background: var(--color-primary); }
+.due { color: var(--color-warning, #b45309); font-size: 0.82rem !important; }
+
+.disclosure { cursor: pointer; font-weight: 650; font-size: 0.9rem; }
+.terms { margin: 10px 0 0; white-space: pre-wrap; color: var(--color-text-muted); font-size: 0.85rem; line-height: 1.55; }
+.amounts { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+
+.form { display: flex; flex-direction: column; gap: 14px; }
+.fieldset { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
+.fieldset legend { margin-bottom: 6px; font-size: 0.8rem; font-weight: 600; color: var(--color-text-muted); }
+.chosen { display: flex; flex-direction: column; gap: 2px; margin: 0; font-weight: 650; }
+.chosen small { color: var(--color-text-muted); font-weight: 500; font-size: 0.76rem; }
+
+.grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: 0.8rem; font-weight: 600; color: var(--color-text-muted); }
+.field small { font-weight: 500; }
+.field input,
+.field textarea,
+.searchField input {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-field);
+  color: var(--color-text);
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 400;
+  outline: none;
+}
+.field textarea { resize: vertical; line-height: 1.5; }
+.field input:focus-visible,
+.field textarea:focus-visible,
+.searchField input:focus-visible { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(255, 122, 0, 0.16); }
+.labelRow { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.linkButton { border: 0; padding: 0; background: none; color: var(--color-primary); font: inherit; font-weight: 650; cursor: pointer; }
+.linkButton:hover { text-decoration: underline; }
+.error { color: var(--color-danger); }
+
+.searchRow { display: flex; gap: 8px; }
+.searchField { position: relative; display: flex; align-items: center; flex: 1; min-width: 0; }
+.searchField svg { position: absolute; left: 12px; color: var(--color-text-muted); pointer-events: none; }
+.searchField input { padding-left: 36px; }
+
+.options { display: flex; flex-direction: column; gap: 6px; }
+.option { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--color-border); border-radius: 10px; cursor: pointer; }
+.option input { accent-color: var(--color-primary); }
+.option span { display: flex; flex-direction: column; }
+.option small { color: var(--color-text-muted); font-size: 0.78rem; }
+.optionSelected { border-color: var(--color-primary); background: rgba(255, 122, 0, 0.06); }
+
+.notice { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--color-panel-muted); color: var(--color-text-muted); font-size: 0.82rem; }
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+
+@media (max-width: 900px) {
+  .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .grid { grid-template-columns: 1fr; }
+  .searchRow { flex-direction: column; }
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -25,6 +26,12 @@ import {
   useGetMarketingStatsQuery,
 } from "@/lib/features/dashboard/dashboardApi";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
+import {
+  driverName,
+  formatRating,
+  presetRange,
+  useGetAnalyticsOverviewQuery,
+} from "@/lib/features/analytics/analyticsApi";
 import { getApiErrorMessage, getApiErrorStatus } from "@/lib/utils/apiErrors";
 
 import { Skeleton, SkeletonCards } from "@/app/components/ui/Skeleton";
@@ -73,6 +80,10 @@ export default function DashboardPage() {
   const { data, isLoading, error, refetch, isFetching } = useGetDashboardQuery(undefined, {
     skip: !roleReady || marketer,
   });
+  /* Agrégats serveur des 7 derniers jours (UTC) : remplacent l'échantillon de trajets
+     pour la courbe et les classements dès que le backend les fournit. */
+  const [week] = useState(() => presetRange(7));
+  const { data: overview } = useGetAnalyticsOverviewQuery(week, { skip: !roleReady || marketer });
 
   if (!roleReady || isProfileLoading) {
     return (
@@ -207,6 +218,43 @@ export default function DashboardPage() {
     data.tripSample.total !== null && data.tripSample.total > data.tripSample.loaded
       ? ` · calculé sur les ${formatCount(data.tripSample.loaded)} trajets les plus récents (sur ${formatCount(data.tripSample.total)})`
       : "";
+  const serverNote = " · 7 derniers jours (UTC), toute la base";
+  const tripTrends = overview
+    ? overview.daily.map((day) => ({
+        label: new Date(day.date + "T00:00:00Z").toLocaleDateString("fr-FR", { day: "2-digit", month: "short", timeZone: "UTC" }),
+        published: day.published,
+        completed: day.completed,
+      }))
+    : data.tripTrends;
+  const routeItems = overview
+    ? overview.popularRoutes.slice(0, 5).map((route) => ({
+        label: `${route.departureLocation} → ${route.arrivalLocation}`,
+        value: route.total,
+        valueLabel: `${formatCount(route.total)} publication${route.total > 1 ? "s" : ""}`,
+      }))
+    : data.popularRoutes.slice(0, 5).map((route) => ({
+        label: route.route,
+        value: route.total,
+        valueLabel: `${formatCount(route.total)} publication${route.total > 1 ? "s" : ""}`,
+        sub: `${route.completed} terminée${route.completed > 1 ? "s" : ""} · ${route.live} en cours${
+          route.expired > 0 ? ` · ${route.expired} expirée${route.expired > 1 ? "s" : ""}` : ""
+        }`,
+      }));
+  const driverItems = overview
+    ? overview.drivers
+        .filter((driver) => driver.completed > 0)
+        .slice(0, 5)
+        .map((driver) => ({
+          label: driverName(driver),
+          value: driver.completed,
+          valueLabel: `${formatCount(driver.completed)} trajet${driver.completed > 1 ? "s" : ""}`,
+          sub: driver.averageRating === null ? "Pas encore noté" : `Note ${formatRating(driver.averageRating)} / 5 (${driver.ratingCount} avis)`,
+        }))
+    : data.topDrivers.slice(0, 5).map((driver) => ({
+        label: driver.name,
+        value: driver.completed,
+        valueLabel: `${formatCount(driver.completed)} trajet${driver.completed > 1 ? "s" : ""}`,
+      }));
 
   /* Ce que l'admin doit faire maintenant: un chiffre, un verbe, un lien. */
   const todo = [
@@ -324,13 +372,13 @@ export default function DashboardPage() {
             <div>
               <strong>Activité des trajets</strong>
               <p className={styles.panelHint}>
-                Trajets publiés et trajets terminés, jour par jour{sampleNote}
+                Trajets publiés et trajets terminés, jour par jour{overview ? serverNote : sampleNote}
               </p>
             </div>
           </div>
           <TrendChart
             ariaLabel="Courbes des trajets publiés et terminés par jour."
-            points={data.tripTrends.map((point) => ({
+            points={tripTrends.map((point) => ({
               label: point.label,
               values: [point.published, point.completed],
             }))}
@@ -351,7 +399,7 @@ export default function DashboardPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.tripTrends.map((point) => (
+                  {tripTrends.map((point) => (
                     <tr key={point.label}>
                       <td>{point.label}</td>
                       <td>{formatCount(point.published)}</td>
@@ -389,19 +437,12 @@ export default function DashboardPage() {
           <div className={styles.panelHeader}>
             <div>
               <strong>Trajets les plus publiés</strong>
-              <p className={styles.panelHint}>Les 5 liaisons les plus demandées{sampleNote}</p>
+              <p className={styles.panelHint}>Les 5 liaisons les plus demandées{overview ? serverNote : sampleNote}</p>
             </div>
           </div>
           <BarList
             emptyLabel="Aucune liaison publiée pour le moment."
-            items={data.popularRoutes.slice(0, 5).map((route) => ({
-              label: route.route,
-              value: route.total,
-              valueLabel: `${formatCount(route.total)} publication${route.total > 1 ? "s" : ""}`,
-              sub: `${route.completed} terminée${route.completed > 1 ? "s" : ""} · ${route.live} en cours${
-                route.expired > 0 ? ` · ${route.expired} expirée${route.expired > 1 ? "s" : ""}` : ""
-              }`,
-            }))}
+            items={routeItems}
           />
         </section>
 
@@ -409,16 +450,12 @@ export default function DashboardPage() {
           <div className={styles.panelHeader}>
             <div>
               <strong>Conducteurs les plus actifs</strong>
-              <p className={styles.panelHint}>Classés par nombre de trajets terminés{sampleNote}</p>
+              <p className={styles.panelHint}>Classés par nombre de trajets terminés{overview ? serverNote : sampleNote}</p>
             </div>
           </div>
           <BarList
             emptyLabel="Pas encore assez de trajets terminés."
-            items={data.topDrivers.slice(0, 5).map((driver) => ({
-              label: driver.name,
-              value: driver.completed,
-              valueLabel: `${formatCount(driver.completed)} trajet${driver.completed > 1 ? "s" : ""}`,
-            }))}
+            items={driverItems}
           />
         </section>
       </div>

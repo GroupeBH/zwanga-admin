@@ -113,9 +113,31 @@ export const bookingsApi = baseApi.injectEndpoints({
         "Dashboard",
       ],
     }),
+
+    /* Lot de 1 à 50 réservations en une requête (POST /admin/bookings/bulk-status) :
+       chaque ligne garde les contrôles métier habituels et son propre résultat. */
+    bulkUpdateBookingStatus: builder.mutation<
+      BulkBookingStatusResponse,
+      { ids: string[]; status: "accepted" | "rejected" | "cancelled"; reason?: string }
+    >({
+      query: (body) => ({ url: "/admin/bookings/bulk-status", method: "POST", body }),
+      invalidatesTags: (_result, _error, { ids }) => [
+        ...ids.map((id) => ({ type: "Bookings" as const, id })),
+        { type: "Bookings", id: "LIST" },
+        { type: "Rides", id: "LIST" },
+        "Dashboard",
+      ],
+    }),
   }),
   overrideExisting: true,
 });
+
+export interface BulkBookingStatusResponse {
+  results: { id: string; success: boolean; statusCode?: number; message?: string }[];
+  total: number;
+  succeeded: number;
+  failed: number;
+}
 
 export const {
   useGetAllBookingsQuery,
@@ -125,5 +147,6 @@ export const {
   useAcceptBookingMutation,
   useRejectBookingMutation,
   useCancelBookingMutation,
+  useBulkUpdateBookingStatusMutation,
 } = bookingsApi;
 

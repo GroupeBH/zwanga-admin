@@ -1,0 +1,143 @@
+/* Période, tuiles et messages des pages de statistiques serveur. */
+
+.period { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.presets {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-panel-muted);
+}
+.preset,
+.presetActive {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.preset:hover { background: var(--color-hover); color: var(--color-text); }
+.presetActive {
+  background: var(--color-panel);
+  color: var(--color-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 1px var(--color-border-strong);
+}
+.preset:focus-visible,
+.presetActive:focus-visible,
+.apply:focus-visible,
+.retry:focus-visible { outline: 2px solid var(--color-focus, var(--color-primary)); outline-offset: 2px; }
+
+.custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.dateField { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--color-text-muted); }
+.dateField input {
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-field);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.86rem;
+  color-scheme: inherit;
+}
+.dateField input:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(255, 122, 0, 0.16); }
+.apply,
+.retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 6px 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-panel-muted);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.apply:hover,
+.retry:hover { background: var(--color-hover); }
+.error { flex-basis: 100%; margin: 0; text-align: right; font-size: 0.82rem; color: var(--color-danger); }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 112px;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-panel);
+}
+.tileLabel { display: inline-flex; align-items: center; gap: 8px; font-size: 0.82rem; font-weight: 600; color: var(--color-text-muted); }
+.tileLabel svg { flex: none; color: var(--color-text-muted); }
+.tileValue { font-size: 1.75rem; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--color-text); }
+.tileHint { font-size: 0.8rem; color: var(--color-text-muted); }
+.trend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.trendHint { font-weight: 500; color: var(--color-text-muted); }
+.trendGood { background: color-mix(in srgb, var(--color-success) 14%, transparent); color: var(--color-text); }
+.trendGood svg { color: var(--color-success); }
+.trendBad { background: color-mix(in srgb, var(--color-danger) 14%, transparent); color: var(--color-text); }
+.trendBad svg { color: var(--color-danger); }
+.trendFlat { background: var(--color-panel-muted); color: var(--color-text); }
+
+.errorBox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+}
+.errorBox p { margin: 0; font-size: 0.88rem; color: var(--color-text); }
+
+.definition { margin: 0; font-size: 0.8rem; line-height: 1.5; color: var(--color-text-muted); }
+
+.skeleton {
+  background: linear-gradient(90deg, var(--color-panel-muted), var(--color-hover), var(--color-panel-muted));
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+
+@media (max-width: 720px) {
+  .period { align-items: stretch; }
+  .presets { justify-content: space-between; }
+  .custom { justify-content: flex-start; }
+  .error { text-align: left; }
+  .tileValue { font-size: 1.5rem; }
+}

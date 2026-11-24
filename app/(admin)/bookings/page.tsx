@@ -5,13 +5,14 @@ import { Download, Info } from "lucide-react";
 
 import {
   useAcceptBookingMutation,
+  useBulkUpdateBookingStatusMutation,
   useCancelBookingMutation,
   useGetAllBookingsQuery,
   useRejectBookingMutation,
 } from "@/lib/features/bookings/bookingsApi";
 import { useExportAdminXlsMutation } from "@/lib/features/admin/exportApi";
 import type { Booking, BookingPaymentStatus, BookingStatus } from "@/lib/features/admin/types";
-import { getApiErrorMessage } from "@/lib/utils/apiErrors";
+import { getApiErrorMessage, getApiErrorStatus } from "@/lib/utils/apiErrors";
 import { datedExportName, downloadBlob } from "@/lib/utils/downloadBlob";
 import { bulkSummary, runBulk } from "@/lib/utils/runBulk";
 import { useUrlState } from "@/lib/utils/useUrlState";
@@ -73,6 +74,9 @@ const passengerName = (booking: Booking) =>
 
 const LIMIT = 50;
 
+/** Le serveur traite au plus 50 réservations par appel. */
+const BULK_LIMIT = 50;
+
 export default function BookingsPage() {
   const [statusFilter, setStatusFilter] = useUrlState<string>("statut", "all");
   const [search, setSearch] = useUrlState<string>("q", "");
@@ -91,6 +95,7 @@ export default function BookingsPage() {
   const [acceptBooking, { isLoading: isAccepting }] = useAcceptBookingMutation();
   const [rejectBooking, { isLoading: isRejecting }] = useRejectBookingMutation();
   const [cancelBooking, { isLoading: isCancelling }] = useCancelBookingMutation();
+  const [bulkUpdate, { isLoading: isBulkUpdating }] = useBulkUpdateBookingStatusMutation();
   const [exportAdminXls, { isLoading: isExporting }] = useExportAdminXlsMutation();
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -178,19 +183,52 @@ export default function BookingsPage() {
     ) {
       return;
     }
-    const result = await runBulk(
-      checkedPending,
-      (booking) =>
-        kind === "accept"
-          ? acceptBooking(booking.id).unwrap()
-          : rejectBooking({ bookingId: booking.id, reason }).unwrap(),
-      (done, count) => setProgress({ done, total: count })
-    );
+    // Une requête serveur par lot de 50 au plus ; chaque réservation garde son propre résultat.
+    const failedIds: string[] = [];
+    let succeeded = 0;
+    let firstError = "";
+    try {
+      for (let start = 0; start < checkedPending.length; start += BULK_LIMIT) {
+        const ids = checkedPending.slice(start, start + BULK_LIMIT).map((booking) => booking.id);
+        setProgress({ done: start, total: checkedPending.length });
+        const response = await bulkUpdate({
+          ids,
+          status: kind === "accept" ? "accepted" : "rejected",
+          ...(kind === "reject" ? { reason } : {}),
+        }).unwrap();
+        succeeded += response.succeeded;
+        for (const row of response.results)
+          if (!row.success) {
+            failedIds.push(row.id);
+            firstError ||= row.message ?? "";
+          }
+      }
+    } catch (failure) {
+      if (getApiErrorStatus(failure) !== 404 || succeeded > 0) {
+        setProgress(null);
+        // Réponse perdue : l'état réel est relu, la sélection reste pour vérifier.
+        notify(getApiErrorMessage(failure, "Le lot n’a pas pu être traité. Vérifiez les statuts avant de réessayer."), "error");
+        return;
+      }
+      // Backend antérieur aux actions groupées : une requête par réservation.
+      const result = await runBulk(
+        checkedPending,
+        (booking) =>
+          kind === "accept"
+            ? acceptBooking(booking.id).unwrap()
+            : rejectBooking({ bookingId: booking.id, reason }).unwrap(),
+        (done, count) => setProgress({ done, total: count })
+      );
+      setProgress(null);
+      setChecked(new Set(result.failed.map(({ item }) => item.id)));
+      notify(bulkSummary(result.succeeded, result.failed.length, "réservation"), result.failed.length ? "error" : "success");
+      return;
+    }
     setProgress(null);
-    setChecked(new Set(result.failed.map(({ item }) => item.id)));
+    setChecked(new Set(failedIds));
     notify(
-      bulkSummary(result.succeeded, result.failed.length, "réservation"),
-      result.failed.length ? "error" : "success"
+      bulkSummary(succeeded, failedIds.length, "réservation") + (firstError ? ` Premier refus : ${firstError}` : ""),
+      failedIds.length ? "error" : "success"
     );
   };
 
@@ -391,7 +429,7 @@ export default function BookingsPage() {
             type="button"
             className={shared.secondaryButton}
             onClick={() => void bulk("accept")}
-            disabled={!checkedPending.length}
+            disabled={!checkedPending.length || isBulkUpdating || progress !== null}
           >
             Accepter ({checkedPending.length})
           </button>
@@ -399,7 +437,7 @@ export default function BookingsPage() {
             type="button"
             className={shared.dangerButton}
             onClick={() => void bulk("reject")}
-            disabled={!checkedPending.length}
+            disabled={!checkedPending.length || isBulkUpdating || progress !== null}
           >
             Rejeter ({checkedPending.length})
           </button>

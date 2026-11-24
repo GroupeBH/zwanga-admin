@@ -1,3 +1,11 @@
+.geometryPreview {
+  width: 100%;
+  max-height: 320px;
+  color: var(--color-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+}
+
 /* Styles propres a la page, extraits des attributs style= en ligne.
    Classe doublee: meme priorite qu'avant face aux regles partagees. */
 .m0FlexCenterGap10.m0FlexCenterGap10 {

@@ -74,7 +74,7 @@ export interface ServiceCase extends CaseRow {
     receipt: string;
     returnReceipt: string;
   }[];
-  events: { id: string; action: string; createdAt: string }[];
+  events: { id: string; action: string; createdAt: string; detail?: { editMode?: string; addedDocuments?: string[]; invalidatedQuoteVersion?: number | null } }[];
 }
 export const labels: Record<string, string> = {
   submitted: "Reçue",
@@ -94,6 +94,7 @@ export const labels: Record<string, string> = {
   held: "Conservé",
   release_ready: "À restituer",
   returned: "Restitué",
+  application_updated: "Demande modifiée par le titulaire",
 };
 export const amount = (minor: number, currency = "CDF") =>
   `${(minor / 100).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${currency}`;

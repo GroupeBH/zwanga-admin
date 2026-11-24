@@ -1,20 +1,26 @@
 "use client";
 
+import { useState, type ReactNode } from "react";
+
 import {
   useActivateUserMutation,
   useDeactivateUserMutation,
   useGetUserDetailsQuery,
+  useGetUserHistoryQuery,
+  type UserHistoryKind, type UserHistoryRecord,
 } from "@/lib/features/users/usersApi";
-import type {
-  Booking,
-  PaymentTransaction,
-  Trip,
-  TripRequest,
+import {
+  DRIVER_CATEGORY_LABEL,
+  type Booking,
+  type PaymentTransaction,
+  type Trip,
+  type TripRequest,
 } from "@/lib/features/admin/types";
 
 import shared from "../styles/page.module.css";
 import UserFinancialActions from "./UserFinancialActions";
 import UserKycDecision from "./UserKycDecision";
+import UserPhoneVerification from "./UserPhoneVerification";
 
 import { confirmAction } from "@/app/components/ui/Feedback";
 
@@ -222,6 +228,11 @@ export default function UserDetailsPage({ userId }: { userId: string }) {
               {user.hasApprovedKyc && user.hasActiveVehicle === false
                 ? " · aucun véhicule actif"
                 : ""}
+              {user.driverCategory
+                ? ` · activité déclarée : ${DRIVER_CATEGORY_LABEL[user.driverCategory] ?? user.driverCategory}`
+                : user.isDriver || user.role === "driver"
+                  ? " · activité non déclarée"
+                  : ""}
             </p>
             <p style={{ margin: "6px 0 0", color: "var(--color-text-muted)" }}>
               {user.isQualifiedDriver
@@ -273,6 +284,8 @@ export default function UserDetailsPage({ userId }: { userId: string }) {
         </div>
       </section>
 
+      <UserPhoneVerification key={`${user.id}:${user.phone ?? ""}`} user={user} />
+
       <UserKycDecision userId={user.id} documents={data.kycDocuments ?? []} />
 
       <UserFinancialActions key={user.id} user={user} />
@@ -290,19 +303,39 @@ export default function UserDetailsPage({ userId }: { userId: string }) {
         <AttributeTable record={user} />
       </section>
 
-      <TripsSection trips={data.trips ?? []} />
-      <BookingsSection
-        title="Réservations comme passager"
-        bookings={data.bookingsAsPassenger ?? []}
-      />
-      <BookingsSection
-        title="Réservations reçues comme conducteur"
-        bookings={data.bookingsAsDriver ?? []}
-      />
-      <PaymentsSection payments={data.payments ?? []} />
-      <TripRequestsSection tripRequests={data.tripRequests ?? []} />
+      <HistorySection key={`${user.id}:trips`} userId={user.id} kind="trips">
+        {(rows) => <TripsSection trips={rows as Trip[]} />}
+      </HistorySection>
+      <HistorySection key={`${user.id}:passenger`} userId={user.id} kind="bookings-passenger">
+        {(rows) => <BookingsSection title="Réservations comme passager" bookings={rows as Booking[]} />}
+      </HistorySection>
+      <HistorySection key={`${user.id}:driver`} userId={user.id} kind="bookings-driver">
+        {(rows) => <BookingsSection title="Réservations reçues comme conducteur" bookings={rows as Booking[]} />}
+      </HistorySection>
+      <HistorySection key={`${user.id}:payments`} userId={user.id} kind="payments">
+        {(rows) => <PaymentsSection payments={rows as PaymentTransaction[]} />}
+      </HistorySection>
+      <HistorySection key={`${user.id}:requests`} userId={user.id} kind="requests">
+        {(rows) => <TripRequestsSection tripRequests={rows as TripRequest[]} />}
+      </HistorySection>
     </div>
   );
+}
+
+function HistorySection({ userId, kind, children }: { userId: string; kind: UserHistoryKind; children: (rows: UserHistoryRecord[]) => ReactNode }) {
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  const { currentData: page, isFetching, error, refetch } = useGetUserHistoryQuery({ userId, kind, before: cursors.at(-1) });
+  return <>
+    {page ? children(page.data) : <section className={shared.section} role="status">{error ? "Historique indisponible." : "Chargement de l’historique…"}</section>}
+    <div className={shared.pagination} aria-label={`Pagination ${kind}`}>
+      <span className={shared.paginationInfo}>{page ? `${page.total} au total · page ${cursors.length}` : ""}</span>
+      <div className={shared.paginationButtons}>
+        {error && <button className={shared.secondaryButton} onClick={() => refetch()} disabled={isFetching}>Réessayer</button>}
+        <button className={shared.secondaryButton} disabled={isFetching || cursors.length === 1} onClick={() => setCursors(previous => previous.slice(0, -1))}>Précédent</button>
+        <button className={shared.secondaryButton} disabled={isFetching || !page?.nextCursor || Boolean(error)} onClick={() => { if (page?.nextCursor) setCursors(previous => [...previous, page.nextCursor!]); }}>Suivant</button>
+      </div>
+    </div>
+  </>;
 }
 
 function AttributeTable({ record }: { record: object }) {

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Info, RotateCcw } from "lucide-react";
 
 import {
@@ -109,6 +109,9 @@ export default function SupportPage() {
   const [isInternalNote, setIsInternalNote] = useState(false);
   const [nextStatus, setNextStatus] = useState<SupportTicketStatus>("in_progress");
   const [actionError, setActionError] = useState<string | null>(null);
+  const actionInFlight = useRef(false);
+  const replyContext = useRef({ ticketId: openTicketId, reply, isInternalNote });
+  replyContext.current = { ticketId: openTicketId, reply, isInternalNote };
 
   useEffect(() => {
     const next = search.trim();
@@ -121,30 +124,48 @@ export default function SupportPage() {
     return () => clearTimeout(timeout);
   }, [search, debouncedSearch, setPage]);
 
-  const { data, isFetching, isLoading, isError, error } = useListAdminTicketsQuery({
+  const { currentData: data, isFetching, isLoading, isError, error, refetch } = useListAdminTicketsQuery({
     page,
     limit: LIMIT,
     status: statusFilter === "all" ? undefined : statusFilter,
     priority: priorityFilter === "all" ? undefined : priorityFilter,
     search: debouncedSearch || undefined,
+  }, {
+    pollingInterval: 30_000,
+    skipPollingIfUnfocused: true,
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
+    refetchOnMountOrArgChange: true,
   });
   const { data: profile } = useGetCurrentUserProfileQuery();
   const {
-    data: openTicket,
+    currentData: openTicket,
     isFetching: isFetchingTicket,
     isError: ticketError,
-  } = useGetAdminTicketQuery(openTicketId, { skip: !openTicketId });
+    error: ticketLoadError,
+    refetch: refetchTicket,
+  } = useGetAdminTicketQuery(openTicketId, {
+    skip: !openTicketId,
+    pollingInterval: 15_000,
+    skipPollingIfUnfocused: true,
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
+    refetchOnMountOrArgChange: true,
+  });
 
   const [assignTicket, { isLoading: isAssigning }] = useAssignAdminTicketMutation();
   const [updateStatus, { isLoading: isUpdatingStatus }] = useUpdateAdminTicketStatusMutation();
   const [addMessage, { isLoading: isSendingMessage }] = useAddAdminTicketMessageMutation();
 
   const tickets = useMemo(() => data?.data ?? [], [data]);
-  const total = data?.meta?.total ?? 0;
+  const total = data?.meta.total;
   const currentAdminId = profile?.user?.id;
   const hasFilters =
     statusFilter !== "all" || priorityFilter !== "all" || Boolean(debouncedSearch);
   const ticket = openTicket?.id === openTicketId ? openTicket : null;
+  const isMutating = isAssigning || isUpdatingStatus || isSendingMessage || progress !== null;
+  const detailActionsDisabled = isFetchingTicket || ticketError || !ticket || isMutating;
+  const bulkActionsDisabled = isFetching || isError || isMutating;
 
   useEffect(() => {
     if (ticket) setNextStatus(ticket.status);
@@ -169,6 +190,8 @@ export default function SupportPage() {
   };
 
   const handleAssignToMe = async (target: SupportTicketSummary) => {
+    if (detailActionsDisabled || actionInFlight.current) return;
+    actionInFlight.current = true;
     setActionError(null);
     try {
       await assignTicket({ ticketId: target.id, body: {} }).unwrap();
@@ -177,26 +200,42 @@ export default function SupportPage() {
       setActionError(
         getApiErrorMessage(mutationError, "La prise en charge n’a pas pu être enregistrée.")
       );
+    } finally {
+      actionInFlight.current = false;
     }
   };
 
   const handleSendReply = async () => {
-    if (!openTicketId || !reply.trim()) return;
+    if (!openTicketId || !reply.trim() || detailActionsDisabled || actionInFlight.current) return;
+    actionInFlight.current = true;
+    const sent = { ticketId: openTicketId, reply, isInternalNote };
     setActionError(null);
     try {
       await addMessage({
         ticketId: openTicketId,
         body: { content: reply.trim(), isInternal: isInternalNote },
       }).unwrap();
-      setReply("");
+      // A delayed response must not erase a draft for another ticket.
+      if (
+        replyContext.current.ticketId === sent.ticketId &&
+        replyContext.current.reply === sent.reply &&
+        replyContext.current.isInternalNote === sent.isInternalNote
+      ) {
+        setReply("");
+      }
       notify(isInternalNote ? "Note interne ajoutée." : "Réponse envoyée.", "success");
     } catch (mutationError) {
-      setActionError(getApiErrorMessage(mutationError, "Le message n’a pas pu être envoyé."));
+      if (replyContext.current.ticketId === sent.ticketId) {
+        setActionError(getApiErrorMessage(mutationError, "Envoi non confirmé. Actualisez la conversation avant de réessayer."));
+      }
+    } finally {
+      actionInFlight.current = false;
     }
   };
 
   const handleUpdateStatus = async () => {
-    if (!openTicketId) return;
+    if (!openTicketId || detailActionsDisabled || actionInFlight.current) return;
+    actionInFlight.current = true;
     setActionError(null);
     try {
       await updateStatus({ ticketId: openTicketId, body: { status: nextStatus } }).unwrap();
@@ -205,23 +244,31 @@ export default function SupportPage() {
       setActionError(
         getApiErrorMessage(mutationError, "Le changement de statut n’a pas pu être enregistré.")
       );
+    } finally {
+      actionInFlight.current = false;
     }
   };
 
   const runOnChecked = async (
     action: (target: SupportTicketSummary) => Promise<unknown>
   ) => {
+    if (bulkActionsDisabled || actionInFlight.current) return;
     const targets = tickets.filter((item) => checked.has(item.id));
     if (!targets.length) return;
-    const result = await runBulk(targets, action, (done, count) =>
-      setProgress({ done, total: count })
-    );
-    setProgress(null);
-    setChecked(new Set(result.failed.map(({ item }) => item.id)));
-    notify(
-      bulkSummary(result.succeeded, result.failed.length, "ticket"),
-      result.failed.length ? "error" : "success"
-    );
+    actionInFlight.current = true;
+    try {
+      const result = await runBulk(targets, action, (done, count) =>
+        setProgress({ done, total: count })
+      );
+      setChecked(new Set(result.failed.map(({ item }) => item.id)));
+      notify(
+        bulkSummary(result.succeeded, result.failed.length, "ticket"),
+        result.failed.length ? "error" : "success"
+      );
+    } finally {
+      setProgress(null);
+      actionInFlight.current = false;
+    }
   };
 
   const toggleChecked = (id: string) =>
@@ -248,8 +295,10 @@ export default function SupportPage() {
           Tout sélectionner sur cette page
         </label>
       ) : null}
-      {isLoading ? (
+      {!data && isFetching ? (
         <SkeletonList />
+      ) : isError && !data ? (
+        <p className={shared.mutedText}>Les tickets ne sont pas disponibles. Réessayez le chargement.</p>
       ) : tickets.length === 0 ? (
         <p className={shared.emptyState}>
           {hasFilters
@@ -291,12 +340,18 @@ export default function SupportPage() {
     <QueueEmptyDetail>
       {tickets.length
         ? "Choisissez un ticket dans la liste pour lire la conversation et répondre."
-        : "Rien à afficher pour ces filtres."}
+        : isError ? "Chargement des tickets indisponible." : "Rien à afficher pour ces filtres."}
     </QueueEmptyDetail>
   ) : isFetchingTicket && !ticket ? (
     <SkeletonText lines={6} />
   ) : ticket ? (
     <>
+      {ticketError ? (
+        <p className={shared.errorText} role="alert">
+          {getApiErrorMessage(ticketLoadError, "Impossible d’actualiser la conversation.")} Les derniers messages reçus restent affichés.{" "}
+          <button type="button" className={shared.secondaryButton} onClick={() => void refetchTicket()} disabled={isFetchingTicket}>Réessayer</button>
+        </p>
+      ) : null}
       <div className={shared.sectionHeader}>
         <div>
           <h2>{ticket.subject}</h2>
@@ -334,7 +389,7 @@ export default function SupportPage() {
               type="button"
               className={shared.secondaryButton}
               onClick={() => void handleAssignToMe(ticket)}
-              disabled={isAssigning}
+              disabled={detailActionsDisabled}
               style={{ marginLeft: 6 }}
             >
               Prendre en charge
@@ -360,6 +415,10 @@ export default function SupportPage() {
           ))
         )}
       </div>
+
+      <button type="button" className={shared.secondaryButton} onClick={() => void refetchTicket()} disabled={isFetchingTicket}>
+        Actualiser la conversation
+      </button>
 
       <label className={shared.filterField}>
         <span className={shared.filterLabel}>Votre message</span>
@@ -405,7 +464,7 @@ export default function SupportPage() {
             type="button"
             className={shared.secondaryButton}
             onClick={() => void handleUpdateStatus()}
-            disabled={isUpdatingStatus || nextStatus === ticket.status}
+            disabled={detailActionsDisabled || nextStatus === ticket.status}
           >
             {isUpdatingStatus ? "Enregistrement…" : "Enregistrer le statut"}
           </button>
@@ -414,7 +473,7 @@ export default function SupportPage() {
           type="button"
           className={shared.primaryButton}
           onClick={() => void handleSendReply()}
-          disabled={isSendingMessage || !reply.trim()}
+          disabled={detailActionsDisabled || !reply.trim()}
         >
           {isSendingMessage ? "Envoi…" : isInternalNote ? "Ajouter la note" : "Envoyer la réponse"}
         </button>
@@ -422,7 +481,8 @@ export default function SupportPage() {
     </>
   ) : (
     <p className={shared.errorText} role="alert">
-      {ticketError ? "Ce ticket n’a pas pu être chargé." : "Ticket introuvable."}
+      {ticketError ? getApiErrorMessage(ticketLoadError, "Ce ticket n’a pas pu être chargé.") : "Ticket introuvable."}{" "}
+      <button type="button" className={shared.secondaryButton} onClick={() => void refetchTicket()} disabled={isFetchingTicket}>Réessayer</button>
     </p>
   );
 
@@ -433,10 +493,13 @@ export default function SupportPage() {
           <div>
             <h1>Support</h1>
             <p className={shared.filterSummary}>
-              {total} ticket{total > 1 ? "s" : ""} au total
+              {total === undefined ? (isError ? "Données indisponibles" : "Chargement…") : `${total} ticket${total > 1 ? "s" : ""} au total`}
             </p>
           </div>
           <div className={shared.toolbar}>
+            <button type="button" className={shared.secondaryButton} onClick={() => void refetch()} disabled={isFetching}>
+              Actualiser
+            </button>
             <div className={shared.filterField}>
               <label className={shared.filterLabel} htmlFor="support-search">
                 Rechercher un ticket
@@ -510,6 +573,8 @@ export default function SupportPage() {
         {isError ? (
           <p className={shared.errorText} role="alert">
             {getApiErrorMessage(error, "Impossible de récupérer les tickets pour le moment.")}
+            {data ? " Les dernières données reçues restent affichées." : ""}{" "}
+            <button type="button" className={shared.secondaryButton} onClick={() => void refetch()} disabled={isFetching}>Réessayer</button>
           </p>
         ) : null}
 
@@ -517,6 +582,7 @@ export default function SupportPage() {
           <button
             type="button"
             className={shared.secondaryButton}
+            disabled={bulkActionsDisabled}
             onClick={() =>
               void runOnChecked((item) => assignTicket({ ticketId: item.id, body: {} }).unwrap())
             }
@@ -537,6 +603,7 @@ export default function SupportPage() {
           <button
             type="button"
             className={shared.secondaryButton}
+            disabled={bulkActionsDisabled}
             onClick={() =>
               void runOnChecked((item) =>
                 updateStatus({ ticketId: item.id, body: { status: bulkStatus } }).unwrap()
@@ -556,15 +623,15 @@ export default function SupportPage() {
           />
         </div>
 
-        <Pagination
+        {data ? <Pagination
           page={page}
           limit={LIMIT}
-          total={total}
+          total={data.meta.total}
           pageCount={tickets.length}
           onChange={setPage}
           disabled={isFetching}
           noun="tickets"
-        />
+        /> : null}
       </section>
     </div>
   );

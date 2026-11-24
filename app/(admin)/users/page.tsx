@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Download, Info, RotateCcw } from "lucide-react";
 
 import {
@@ -11,9 +11,10 @@ import {
   useSuspendUserMutation,
   type AdminUserRoleFilter,
   type AdminVehicleTypeFilter,
+  type UsersFilters,
 } from "@/lib/features/users/usersApi";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
-import type { User, UserStatus } from "@/lib/features/admin/types";
+import { DRIVER_CATEGORY_LABEL, type User, type UserStatus } from "@/lib/features/admin/types";
 
 import UserDetailsPage from "./UserDetails";
 
@@ -56,40 +57,13 @@ const sortLabel: Record<UserSort, string> = {
   login_oldest: "Connexion : plus ancienne",
 };
 
-const timeOf = (value?: string | null) => {
-  const time = value ? new Date(value).getTime() : NaN;
-  return Number.isNaN(time) ? null : time;
-};
-
-const sortUsers = (users: User[], sort: UserSort) => {
-  const byName = (a: User, b: User) =>
-    `${a.lastName ?? ""} ${a.firstName ?? ""}`.localeCompare(
-      `${b.lastName ?? ""} ${b.firstName ?? ""}`,
-      "fr",
-      { sensitivity: "base" }
-    );
-  const byDate =
-    (key: "createdAt" | "lastLoginAt", direction: 1 | -1) => (a: User, b: User) => {
-      const first = timeOf(a[key]);
-      const second = timeOf(b[key]);
-      if (first === null && second === null) return 0;
-      if (first === null) return 1;
-      if (second === null) return -1;
-      return (first - second) * direction;
-    };
-  const compare =
-    sort === "name_asc"
-      ? byName
-      : sort === "name_desc"
-        ? (a: User, b: User) => byName(b, a)
-        : sort === "oldest"
-          ? byDate("createdAt", 1)
-          : sort === "login_recent"
-            ? byDate("lastLoginAt", -1)
-            : sort === "login_oldest"
-              ? byDate("lastLoginAt", 1)
-              : byDate("createdAt", -1);
-  return [...users].sort(compare);
+const sortQuery: Record<UserSort, Required<Pick<UsersFilters, "sortBy" | "sortOrder">>> = {
+  recent: { sortBy: "createdAt", sortOrder: "DESC" },
+  oldest: { sortBy: "createdAt", sortOrder: "ASC" },
+  name_asc: { sortBy: "name", sortOrder: "ASC" },
+  name_desc: { sortBy: "name", sortOrder: "DESC" },
+  login_recent: { sortBy: "lastLoginAt", sortOrder: "DESC" },
+  login_oldest: { sortBy: "lastLoginAt", sortOrder: "ASC" },
 };
 
 const vehicleTypeLabel: Record<AdminVehicleTypeFilter, string> = {
@@ -142,22 +116,6 @@ const formatRecordedAt = (value?: string | null) => {
   }).format(date);
 };
 
-const foldSearch = (value?: string | null) =>
-  (value ?? "")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-
-const matchesUserSegment = (
-  user: User,
-  roleFilter: AdminUserRoleFilter | "all"
-) => {
-  if (roleFilter === "all") return true;
-  if (roleFilter === "driver") return Boolean(user.isQualifiedDriver);
-  if (roleFilter === "passenger") return user.hasApprovedKyc === false;
-  return Boolean(user.hasApprovedKyc) && !user.hasActiveVehicle;
-};
-
 function UsersPageContent() {
   const ficheId = useSearchParams().get("fiche");
   if (ficheId) {
@@ -195,10 +153,21 @@ function UsersList() {
   const [registeredFrom, setRegisteredFrom] = useState("");
   const [registeredTo, setRegisteredTo] = useState("");
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
+  const [pageSizeInput, setPageSizeInput] = useState("10");
   const [exportError, setExportError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const limit = 10;
   const role = roleFilter === "all" ? undefined : roleFilter;
+  const searchPending = search.trim() !== appliedSearch;
+  const filters: UsersFilters = {
+    role,
+    vehicleType: vehicleType || undefined,
+    registeredFrom: registeredFrom || undefined,
+    registeredTo: registeredTo || undefined,
+    search: appliedSearch || undefined,
+    status: statusFilter || undefined,
+    ...sortQuery[sort],
+  };
   const registrationRangeInvalid = Boolean(
     registeredFrom && registeredTo && registeredFrom > registeredTo
   );
@@ -221,15 +190,11 @@ function UsersList() {
     }, 300);
     return () => window.clearTimeout(timeout);
   }, [search]);
-  const { data, isFetching } = useGetUsersQuery(
+  const { currentData: data, error: usersError, isFetching, refetch } = useGetUsersQuery(
     {
       page,
       limit,
-      role,
-      vehicleType: vehicleType || undefined,
-      registeredFrom: registeredFrom || undefined,
-      registeredTo: registeredTo || undefined,
-      search: appliedSearch || undefined,
+      ...filters,
     },
     { skip: registrationRangeInvalid, refetchOnMountOrArgChange: true }
   );
@@ -239,36 +204,6 @@ function UsersList() {
   const [suspendUser, { isLoading: isSuspending }] = useSuspendUserMutation();
   const [activateUser, { isLoading: isActivating }] = useActivateUserMutation();
   const [exportUsersXls, { isLoading: isExporting }] = useExportUsersXlsMutation();
-
-  const filtered = useMemo(() => {
-    const matching = users.filter((user) => {
-      if (statusFilter && user.status !== statusFilter) {
-        return false;
-      }
-      if (!matchesUserSegment(user, roleFilter)) {
-        return false;
-      }
-      if (
-        vehicleType &&
-        user.activeVehicleType !== undefined &&
-        user.activeVehicleType !== vehicleType
-      ) {
-        return false;
-      }
-      const term = foldSearch(search).trim();
-      if (!term) return true;
-      const includesTerm = (value?: string | null) => foldSearch(value).includes(term);
-      return (
-        includesTerm(user.firstName) ||
-        includesTerm(user.lastName) ||
-        includesTerm(`${user.firstName ?? ""} ${user.lastName ?? ""}`) ||
-        includesTerm(`${user.lastName ?? ""} ${user.firstName ?? ""}`) ||
-        includesTerm(user.email) ||
-        includesTerm(user.phone)
-      );
-    });
-    return sortUsers(matching, sort);
-  }, [users, search, roleFilter, vehicleType, statusFilter, sort]);
 
   const statusClass = (status: string) => {
     if (status === "active") return `${shared.badge} ${shared.badgeSuccess}`;
@@ -315,13 +250,7 @@ function UsersList() {
   const handleExport = async () => {
     setExportError(null);
     try {
-      const blob = await exportUsersXls({
-        role,
-        vehicleType: vehicleType || undefined,
-        registeredFrom: registeredFrom || undefined,
-        registeredTo: registeredTo || undefined,
-        search: appliedSearch || undefined,
-      }).unwrap();
+      const blob = await exportUsersXls(filters).unwrap();
       const suffix =
         roleFilter === "driver"
           ? "conducteurs"
@@ -393,7 +322,10 @@ function UsersList() {
               <select
                 id="users-status"
                 value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value as UserStatus | "")}
+                onChange={(event) => {
+                  setStatusFilter(event.target.value as UserStatus | "");
+                  setPage(1);
+                }}
               >
                 <option value="">Tous les statuts</option>
                 {statusFilterOptions.map((status) => (
@@ -410,7 +342,10 @@ function UsersList() {
               <select
                 id="users-sort"
                 value={sort}
-                onChange={(event) => setSort(event.target.value as UserSort)}
+                onChange={(event) => {
+                  setSort(event.target.value as UserSort);
+                  setPage(1);
+                }}
               >
                 {(Object.keys(sortLabel) as UserSort[]).map((key) => (
                   <option key={key} value={key}>
@@ -493,22 +428,24 @@ function UsersList() {
               type="button"
               className={shared.primaryButton}
               onClick={handleExport}
-              disabled={isExporting || registrationRangeInvalid}
+              disabled={isExporting || registrationRangeInvalid || searchPending}
+              aria-describedby="users-export-help"
             >
               <Download size={16} style={{ marginRight: 8 }} />
-              {isExporting ? "Export..." : "Exporter XLS"}
+              {isExporting ? "Export complet en cours..." : "Exporter tous les résultats (XLS)"}
             </button>
           </div>
         </div>
 
-        <p className={shared.helpText}>
+        <p id="users-export-help" className={shared.helpText}>
           <Info size={16} aria-hidden="true" />
           <span>
             Un compte est « conducteur » seulement si son KYC est validé et
             qu’un véhicule actif est enregistré. « Suspendre » bloque la
             connexion, « Réactiver » la rétablit. Les dates portent sur le jour
-            d’enregistrement du compte, à Kinshasa. L’export reprend exactement
-            le filtre choisi ci-dessus.
+            d’enregistrement du compte, à Kinshasa. L’export XLS inclut tous les
+            résultats correspondant aux filtres actifs, sur toutes les pages,
+            dans le même ordre que la liste.
           </span>
         </p>
 
@@ -521,6 +458,15 @@ function UsersList() {
         {exportError ? (
           <p className={shared.errorText} role="alert">
             {exportError}
+          </p>
+        ) : null}
+
+        {usersError && !registrationRangeInvalid ? (
+          <p className={shared.errorText} role="alert">
+            {getApiErrorMessage(usersError, "Impossible de charger les utilisateurs.")}
+            <button type="button" className={shared.secondaryButton} onClick={() => refetch()} disabled={isFetching}>
+              Réessayer
+            </button>
           </p>
         ) : null}
 
@@ -544,9 +490,9 @@ function UsersList() {
               </tr>
             </thead>
             <tbody key={`${roleFilter}-${vehicleType}-${registeredFrom}-${registeredTo}-${page}`}>
-              {filtered.length === 0 && isFetching ? (
+              {users.length === 0 && isFetching ? (
                 <SkeletonRows columns={7} />
-              ) : filtered.length === 0 ? (
+              ) : users.length === 0 ? (
                 <tr>
                   <td colSpan={7}>
                     <p className={shared.emptyState}>
@@ -559,7 +505,7 @@ function UsersList() {
                   </td>
                 </tr>
               ) : (
-                filtered.map((user) => (
+                users.map((user) => (
                 <tr key={user.id}>
                   <td>
                     <strong>
@@ -582,6 +528,13 @@ function UsersList() {
                     >
                       {user.isQualifiedDriver ? "Oui" : "Non"}
                     </span>
+                    {user.driverCategory ? (
+                      <div>
+                        <small style={{ color: "var(--color-text-muted)" }} title="Activité déclarée par le conducteur, non certifiée">
+                          {DRIVER_CATEGORY_LABEL[user.driverCategory] ?? user.driverCategory}
+                        </small>
+                      </div>
+                    ) : null}
                     {user.role === "driver" && !user.isQualifiedDriver ? (
                       <div>
                         <small style={{ color: "var(--color-text-muted)" }}>
@@ -655,6 +608,20 @@ function UsersList() {
         </div>
 
         <div className={shared.pagination}>
+          <form className={shared.paginationButtons} onSubmit={(event) => {
+            event.preventDefault();
+            const nextLimit = Number(pageSizeInput);
+            if (!Number.isInteger(nextLimit) || nextLimit < 1 || nextLimit > 200) return;
+            setLimit(nextLimit);
+            setPageSizeInput(String(nextLimit));
+            setPage(1);
+          }}>
+            <label className={shared.filterLabel} htmlFor="users-page-size">Éléments par page (1 à 200)</label>
+            <input id="users-page-size" type="number" min={1} max={200} step={1} required
+              value={pageSizeInput} onChange={(event) => setPageSizeInput(event.target.value)} />
+            <button type="submit" className={shared.secondaryButton}
+              disabled={isFetching || pageSizeInput === String(limit)}>Appliquer</button>
+          </form>
           <p className={shared.paginationInfo}>
             Page {page} sur {totalPages} · {total} résultat
             {total > 1 ? "s" : ""} pour « {segmentLabel[roleFilter]} »

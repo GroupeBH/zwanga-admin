@@ -18,6 +18,8 @@ import {
   stateLabel,
 } from "@/lib/features/mobileOperations/mobilePresentation";
 import { confirmAction } from "@/app/components/ui/Feedback";
+import { storeIssueMessage } from '@/lib/features/stores/storeWorkspace';
+import { CAPABILITY_LABEL, integrationAccessState } from '@/lib/features/stores/storeAvailability';
 
 const execute = async (
   operation: () => Promise<unknown>,
@@ -106,13 +108,14 @@ function Integration({
         {item.platform === "google" ? "Google Play" : "Apple App Store"} ·{" "}
         {(
           {
+            partial: 'Accès partiels',
             connected: "Connecté",
             error: "Erreur de connexion",
             unchecked: "À vérifier",
             unconfigured: "Configuration incomplète",
             disabled: "Désactivé",
           } as Record<string, string>
-        )[item.state] ?? item.state}
+        )[integrationAccessState(item)] ?? item.state}
       </h2>
       <p>
         Application : {item.appId || "Non configurée"} · Dernier test :{" "}
@@ -120,12 +123,12 @@ function Integration({
         {dateLabel(item.lastSync)}
       </p>
       {authentication && <p>Authentification : {authentication}.</p>}
-      {item.errorCode && <p role="alert">Diagnostic : {item.errorCode}</p>}
+      {item.errorCode && <p role="alert">{storeIssueMessage(item.errorCode)}</p>}
       {jobId && (
         <p role="status">
           Dernier test :{" "}
           {job.currentData ? stateLabel(job.currentData.state) : "Mis en file"}{" "}
-          {job.currentData?.errorCode ? `· ${job.currentData.errorCode}` : ""}.
+          {job.currentData?.errorCode ? `· ${storeIssueMessage(job.currentData.errorCode)}` : ""}.
           Référence : {jobId}
         </p>
       )}
@@ -223,10 +226,10 @@ function Integration({
       <ul>
         {Object.entries(item.capabilities ?? {}).map(([name, result]) => (
           <li key={name}>
-            {name} :{" "}
+            {CAPABILITY_LABEL[name] ?? name} :{" "}
             {result.available
               ? "Disponible"
-              : result.errorCode || "Indisponible"}
+              : result.errorCode ? storeIssueMessage(result.errorCode) : "Accès à vérifier"}
           </li>
         ))}
       </ul>

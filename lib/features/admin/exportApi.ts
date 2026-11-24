@@ -12,6 +12,7 @@ export const adminExportApi = baseApi.injectEndpoints({
       query: ({ url, params }) => ({
         url,
         params: compactQueryParams(params),
+        timeout: 120_000,
         responseHandler: async (response) => {
           if (!response.ok) {
             const payload = (await response.json().catch(() => null)) as

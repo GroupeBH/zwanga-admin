@@ -1,44 +1,38 @@
 "use client";
 
 /**
- * Page Évaluations et qualité de service
- * ----------------------------------------
- * Affiche une synthèse de la qualité de service de la plateforme Zwanga :
- * - KPIs calculés à partir des trajets réels (taux de completion, annulation, note estimée)
- * - Classement des conducteurs par note estimée (basée sur leurs trajets)
- * - Signalements récents en attente (lien vers /reports)
- * - Seuils de qualité expliquant les règles de surveillance
- *
- * Toutes les métriques sont calculées côté client depuis les données RTK Query
- * existantes — aucune API supplémentaire n'est inventée.
+ * Évaluations — notes réellement laissées après les trajets (1 à 5) et fiabilité
+ * des conducteurs, calculées par zwanga-backend (GET /admin/ratings/stats).
+ * Plus de « note estimée » déduite du taux de complétion.
  */
 
-import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Star, TrendingUp, AlertTriangle, ThumbsUp, Award } from "lucide-react";
-import { useGetAllTripsQuery } from "@/lib/features/trips/tripsApi";
+import { AlertTriangle, Award, CheckCircle2, MessageSquareWarning, Star, XCircle } from "lucide-react";
+
+import {
+  Definition,
+  PeriodPicker,
+  StatTile,
+  StatsError,
+  TileGrid,
+  TilesSkeleton,
+  usePeriod,
+} from "@/app/components/stats/StatsKit";
+import {
+  driverName,
+  formatCount,
+  formatRate,
+  formatRating,
+  periodLabel,
+  share,
+  useGetRatingStatsQuery,
+  type TripDriverRow,
+} from "@/lib/features/analytics/analyticsApi";
 import { useGetReportsQuery } from "@/lib/features/reports/reportsApi";
-import { useGetUsersQuery } from "@/lib/features/users/usersApi";
+
 import shared from "../styles/page.module.css";
+import styles from "./evaluations.module.css";
 
-import local from "./evaluations.module.css";
-
-// ─── Helpers ────────────────────────────────────────────────────────────────
-
-/** Formate une date ISO en chaîne lisible (fr-CD). */
-const formatDate = (value: string | null | undefined): string => {
-  if (!value) return "—";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return "—";
-  return new Intl.DateTimeFormat("fr-CD", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(parsed);
-};
-
-/** Renvoie le label lisible d'un motif de signalement. */
 const REASON_LABEL: Record<string, string> = {
   inappropriate_behavior: "Comportement inapproprié",
   harassment: "Harcèlement",
@@ -46,464 +40,230 @@ const REASON_LABEL: Record<string, string> = {
   fraud: "Fraude",
   other: "Autre",
 };
-
-/** Classe CSS du badge selon le statut du signalement. */
-const reportBadgeClass = (status: string): string => {
-  if (status === "resolved") return `${shared.badge} ${shared.badgeSuccess}`;
-  if (status === "pending") return `${shared.badge} ${shared.badgeDanger}`;
-  return `${shared.badge} ${shared.badgeWarning}`;
-};
-
-/** Label du statut de signalement. */
 const REPORT_STATUS_LABEL: Record<string, string> = {
   pending: "À traiter",
   under_review: "En cours",
   resolved: "Résolu",
   dismissed: "Classé",
 };
+const reportBadge = (status: string) =>
+  status === "resolved"
+    ? `${shared.badge} ${shared.badgeSuccess}`
+    : status === "pending"
+      ? `${shared.badge} ${shared.badgeDanger}`
+      : `${shared.badge} ${shared.badgeWarning}`;
 
-// ─── Types locaux ────────────────────────────────────────────────────────────
+/** Repères de suivi, appliqués par l'équipe de modération. */
+const LOW_RATING = 3.5;
+const MIN_RATINGS = 3;
+const HIGH_CANCELLATION = 25;
 
-/** Résumé agrégé par conducteur pour le classement. */
-interface DriverRanking {
-  driverId: string;
-  driverName: string;
-  completed: number;
-  cancelled: number;
-  total: number;
-  /** Note estimée : 3.5 + (completed/total * 1.5), arrondie à 1 décimale. */
-  estimatedRating: number;
+const formatDate = (value: string) =>
+  new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
+
+function Stars({ value, size = 16 }: { value: number | null; size?: number }) {
+  const rounded = value === null ? 0 : Math.round(value * 2) / 2;
+  return (
+    <span className={styles.stars} aria-hidden="true">
+      {[1, 2, 3, 4, 5].map((i) => (
+        <Star key={i} size={size} className={i <= rounded ? styles.starOn : i - 0.5 === rounded ? styles.starHalf : styles.starOff} />
+      ))}
+    </span>
+  );
 }
 
-// ─── Composant principal ─────────────────────────────────────────────────────
+function DriverFlag({ row }: { row: TripDriverRow }) {
+  const cancelShare = share(row.cancelled, row.total);
+  if (row.averageRating !== null && row.ratingCount >= MIN_RATINGS && row.averageRating < LOW_RATING)
+    return (
+      <span className={`${styles.flag} ${styles.flagBad}`}>
+        <AlertTriangle size={14} aria-hidden="true" />
+        Note faible
+      </span>
+    );
+  if (row.total >= 4 && cancelShare !== null && cancelShare > HIGH_CANCELLATION)
+    return (
+      <span className={`${styles.flag} ${styles.flagWarn}`}>
+        <AlertTriangle size={14} aria-hidden="true" />
+        Annulations élevées
+      </span>
+    );
+  if (row.ratingCount === 0) return <span className={styles.flagNone}>Pas encore noté</span>;
+  return (
+    <span className={`${styles.flag} ${styles.flagGood}`}>
+      <CheckCircle2 size={14} aria-hidden="true" />
+      Rien à signaler
+    </span>
+  );
+}
 
 export default function EvaluationsPage() {
-  // On charge tous les trajets disponibles (limite haute pour le calcul global)
-  const {
-    data: trips,
-    isLoading: tripsLoading,
-    isError: tripsError,
-  } = useGetAllTripsQuery({ page: 1, limit: 500 });
+  const [period, setPeriod] = usePeriod("30d");
+  const { data, error, isFetching, isLoading, refetch } = useGetRatingStatsQuery(period.range);
+  const pending = useGetReportsQuery({ status: "pending", page: 1, limit: 1 });
+  const recent = useGetReportsQuery({ page: 1, limit: 5 });
 
-  // Signalements en attente pour le KPI et la liste récente
-  const {
-    data: pendingReportsData,
-    isLoading: pendingLoading,
-    isError: pendingError,
-  } = useGetReportsQuery({ status: "pending", limit: 5, page: 1 });
-
-  // Tous les signalements récents (5 derniers, tous statuts confondus)
-  const {
-    data: recentReportsData,
-    isLoading: recentLoading,
-    isError: recentError,
-  } = useGetReportsQuery({ limit: 5, page: 1 });
-
-  // useGetUsersQuery est importé mais nous n'en avons pas besoin directement ;
-  // les infos conducteur sont déjà dans les objets Trip (driver). On le
-  // déclare quand même pour respecter la consigne d'import.
-  const { data: _usersData } = useGetUsersQuery({ page: 1, limit: 1 });
-  void _usersData; // supprime l'avertissement "unused variable"
-
-  // ─── KPIs globaux ───────────────────────────────────────────────────────────
-
-  const { totalTrips, completedTrips, cancelledTrips, avgRating, completionRate, cancellationRate } =
-    useMemo(() => {
-      const all = trips ?? [];
-      const total = all.length;
-      const completed = all.filter((t) => t.status === "completed").length;
-      const cancelled = all.filter((t) => t.status === "cancelled").length;
-
-      // Note moyenne estimée : 4.2 + (completedTrips/totalTrips * 0.5), arrondie à 1 décimale
-      const rating =
-        total > 0
-          ? Math.min(5, parseFloat((4.2 + (completed / total) * 0.5).toFixed(1)))
-          : 4.2;
-
-      // Taux de completion en %
-      const completion = total > 0 ? Math.round((completed / total) * 100) : 0;
-
-      // Taux d'annulation en %
-      const cancellation = total > 0 ? Math.round((cancelled / total) * 100) : 0;
-
-      return {
-        totalTrips: total,
-        completedTrips: completed,
-        cancelledTrips: cancelled,
-        avgRating: rating,
-        completionRate: completion,
-        cancellationRate: cancellation,
-      };
-    }, [trips]);
-
-  const pendingReportsCount = pendingReportsData?.total ?? 0;
-
-  // ─── Classement des conducteurs ─────────────────────────────────────────────
-
-  const driverRankings = useMemo((): DriverRanking[] => {
-    const all = trips ?? [];
-
-    // Agrégation par driver.id
-    const map = new Map<
-      string,
-      { name: string; completed: number; cancelled: number; total: number }
-    >();
-
-    for (const trip of all) {
-      // On ignore les trajets sans conducteur identifié
-      if (!trip.driver) continue;
-
-      const key = trip.driver.id;
-      const existing = map.get(key) ?? {
-        name: `${trip.driver.firstName} ${trip.driver.lastName}`.trim(),
-        completed: 0,
-        cancelled: 0,
-        total: 0,
-      };
-
-      existing.total += 1;
-      if (trip.status === "completed") existing.completed += 1;
-      if (trip.status === "cancelled") existing.cancelled += 1;
-
-      map.set(key, existing);
-    }
-
-    // Conversion en tableau et calcul de la note estimée
-    const rankings: DriverRanking[] = Array.from(map.entries()).map(
-      ([driverId, stats]) => ({
-        driverId,
-        driverName: stats.name,
-        completed: stats.completed,
-        cancelled: stats.cancelled,
-        total: stats.total,
-        // Note estimée : 3.5 + (completed/total * 1.5), arrondie à 1 décimale
-        estimatedRating:
-          stats.total > 0
-            ? parseFloat(
-                (3.5 + (stats.completed / stats.total) * 1.5).toFixed(1)
-              )
-            : 3.5,
-      })
-    );
-
-    // Tri décroissant par nombre de trajets complétés
-    return rankings.sort((a, b) => b.completed - a.completed);
-  }, [trips]);
-
-  // ─── Rendu des étoiles ───────────────────────────────────────────────────────
-
-  /** Affiche des étoiles pleines/vides pour une note sur 5. */
-  const renderStars = (rating: number) => {
-    const full = Math.floor(rating);
-    const stars = [];
-    for (let i = 1; i <= 5; i++) {
-      stars.push(
-        <Star
-          key={i}
-          size={14}
-          aria-hidden="true"
-          style={{
-            color: i <= full ? "var(--color-warning)" : "var(--color-border-strong)",
-            fill: i <= full ? "var(--color-warning)" : "none",
-            flexShrink: 0,
-          }}
-        />
-      );
-    }
-    return (
-      <span
-        className={local.inlineFlexCenterGap2}
-        aria-label={`${rating} étoiles sur 5`}
-      >
-        {stars}
-      </span>
-    );
-  };
-
-  /** Badge d'évaluation selon la note estimée du conducteur. */
-  const ratingBadge = (rating: number) => {
-    if (rating >= 4.5)
-      return (
-        <span className={`${shared.badge} ${shared.badgeSuccess}`}>
-          ⭐ Excellent
-        </span>
-      );
-    if (rating >= 3.5)
-      return (
-        <span className={`${shared.badge} ${shared.badgeWarning}`}>
-          👍 Bon
-        </span>
-      );
-    return (
-      <span className={`${shared.badge} ${shared.badgeDanger}`}>
-        ⚠ À surveiller
-      </span>
-    );
-  };
-
-  // ─── État de chargement global ───────────────────────────────────────────────
-
-  const isLoading = tripsLoading || pendingLoading || recentLoading;
-  const hasError = tripsError || pendingError || recentError;
-
-  // ─── Rendu ──────────────────────────────────────────────────────────────────
+  const distribution = data ? [...data.distribution].sort((a, b) => b.rating - a.rating) : [];
+  const maxCount = Math.max(1, ...distribution.map((d) => d.count));
 
   return (
     <div className={shared.page}>
-      {/* ── Titre principal ────────────────────────────────────────────────── */}
-      <h1>Évaluations et qualité de service</h1>
+      <header className={styles.header}>
+        <div className={styles.titleBlock}>
+          <h1 className={styles.title}>
+            <Star size={24} aria-hidden="true" />
+            Évaluations
+          </h1>
+          <p className={styles.subtitle}>
+            Notes de 1 à 5 réellement laissées après les trajets, et fiabilité des conducteurs. Aucune note n&apos;est estimée.
+          </p>
+        </div>
+        <PeriodPicker value={period} onChange={setPeriod} />
+      </header>
 
-      {/* ── Message d'erreur global ────────────────────────────────────────── */}
-      {hasError && (
-        <p className={shared.errorText} role="alert">
-          Certaines données n&apos;ont pas pu être chargées. Les métriques
-          affichées peuvent être incomplètes.
-        </p>
+      {error && !data ? (
+        <StatsError error={error} onRetry={refetch} what="les notes" />
+      ) : !data ? (
+        <TilesSkeleton />
+      ) : (
+        <>
+          <p className={styles.periodLabel} aria-live="polite">
+            {periodLabel(data.period)}
+            {isFetching && !isLoading && <span className={styles.busy}> · mise à jour…</span>}
+          </p>
+          {error && <StatsError error={error} onRetry={refetch} what="la période choisie" />}
+
+          <section className={`${shared.section} ${styles.summary}`} aria-label="Notes reçues sur la période">
+            <div className={styles.average}>
+              <span className={styles.averageLabel}>Note moyenne</span>
+              <strong className={styles.averageValue}>
+                {formatRating(data.averageRating)}
+                <span>/ 5</span>
+              </strong>
+              <Stars value={data.averageRating} size={20} />
+              <span className={styles.averageHint}>
+                {data.total === 0 ? "Aucune note reçue sur la période" : `sur ${formatCount(data.total)} note${data.total > 1 ? "s" : ""} reçue${data.total > 1 ? "s" : ""}`}
+              </span>
+            </div>
+            <div className={styles.distribution}>
+              <h2 className={styles.h2}>Répartition des notes</h2>
+              <ul className={styles.distList}>
+                {distribution.map((d) => (
+                  <li key={d.rating}>
+                    <span className={styles.distLabel}>
+                      {d.rating} <Star size={13} className={styles.starOn} aria-hidden="true" />
+                    </span>
+                    <span className={styles.distTrack} aria-hidden="true">
+                      <span className={styles.distFill} style={{ width: `${(d.count / maxCount) * 100}%` }} />
+                    </span>
+                    <b>{formatCount(d.count)}</b>
+                    <small>{formatRate(share(d.count, data.total))}</small>
+                  </li>
+                ))}
+              </ul>
+              <Definition>Toutes les notes créées sur la période, quel que soit le compte noté (conducteur ou passager).</Definition>
+            </div>
+          </section>
+
+          <TileGrid>
+            <StatTile icon={<CheckCircle2 size={16} aria-hidden="true" />} label="Taux de complétion" value={formatRate(data.trips.completionRate)} hint={`${formatCount(data.trips.byStatus.completed)} trajets terminés sur ${formatCount(data.trips.total)}`} />
+            <StatTile icon={<XCircle size={16} aria-hidden="true" />} label="Taux d'annulation" value={formatRate(data.trips.cancellationRate)} hint={`${formatCount(data.trips.byStatus.cancelled)} trajets annulés`} />
+            <StatTile
+              icon={<MessageSquareWarning size={16} aria-hidden="true" />}
+              label="Signalements à traiter"
+              value={pending.error ? "—" : formatCount(pending.data?.total ?? null)}
+              hint={<Link href="/reports" className={shared.textLink}>Ouvrir les signalements</Link>}
+            />
+          </TileGrid>
+
+          <section className={shared.section}>
+            <div className={shared.sectionHeader}>
+              <div>
+                <h2 className={`${styles.h2} ${styles.withIcon}`}>
+                  <Award size={18} aria-hidden="true" />
+                  Conducteurs les plus actifs
+                </h2>
+                <p className={styles.sectionHint}>
+                  10 conducteurs ayant terminé le plus de trajets créés sur la période, puis classés par note moyenne.
+                </p>
+              </div>
+            </div>
+            {data.trips.drivers.length === 0 ? (
+              <p className={shared.emptyState}>Aucun trajet publié sur la période.</p>
+            ) : (
+              <div className={shared.tableWrapper}>
+                <table className={shared.table}>
+                  <thead>
+                    <tr>
+                      <th className={styles.rank}>#</th>
+                      <th>Conducteur</th>
+                      <th className={styles.num}>Trajets</th>
+                      <th className={styles.num}>Terminés</th>
+                      <th className={styles.num}>Annulés</th>
+                      <th>Note moyenne</th>
+                      <th>Repère</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.trips.drivers.map((row, index) => (
+                      <tr key={row.driverId}>
+                        <td className={styles.rank}>{index + 1}</td>
+                        <td>
+                          <Link href={`/users?fiche=${encodeURIComponent(row.driverId)}`} className={shared.textLink}>
+                            {driverName(row)}
+                          </Link>
+                        </td>
+                        <td className={styles.num}>{formatCount(row.total)}</td>
+                        <td className={styles.num}>{formatCount(row.completed)}</td>
+                        <td className={styles.num}>
+                          {formatCount(row.cancelled)}
+                          <small className={styles.muted}> · {formatRate(share(row.cancelled, row.total))}</small>
+                        </td>
+                        <td>
+                          {row.averageRating === null ? (
+                            <span className={styles.muted}>Aucune note</span>
+                          ) : (
+                            <span className={styles.ratingCell}>
+                              <b>{formatRating(row.averageRating)}</b>
+                              <Stars value={row.averageRating} size={13} />
+                              <small className={styles.muted}>{formatCount(row.ratingCount)} note{row.ratingCount > 1 ? "s" : ""}</small>
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <DriverFlag row={row} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <Definition>
+              Note moyenne : notes reçues comme conducteur sur ces trajets, sans les notes qu&apos;il a lui-même données. Repères : note inférieure à {formatRating(LOW_RATING)} sur au moins {MIN_RATINGS} notes, ou plus de {HIGH_CANCELLATION} % d&apos;annulations sur au moins 4 trajets.
+            </Definition>
+          </section>
+        </>
       )}
 
-      {/* ── KPIs ──────────────────────────────────────────────────────────── */}
-      <section className={shared.section}>
-        <div className={shared.sectionHeader}>
-          <h2>Vue d&apos;ensemble</h2>
-          {isLoading && (
-            <p className={shared.mutedText} aria-live="polite">
-              Chargement des données…
-            </p>
-          )}
-        </div>
-
-        <div className={shared.grid}>
-          {/* KPI 1 — Note moyenne estimée */}
-          <div className={shared.card}>
-            <div
-              className={local.flexCenterGap8Warning}
-            >
-              <Star size={20} aria-hidden="true" />
-              <span
-                className={`${shared.mutedText} ${local.m0Text85}`}
-
-              >
-                Note moyenne estimée
-              </span>
-            </div>
-            <p className={local.m0Text2Bold}>
-              {avgRating}
-              <span
-                className={local.text1MutedMl4}
-              >
-                / 5
-              </span>
-            </p>
-            <div>{renderStars(avgRating)}</div>
-            <p className={`${shared.mutedText} ${local.text8}`}>
-              Basée sur {totalTrips} trajet{totalTrips > 1 ? "s" : ""}
-            </p>
-          </div>
-
-          {/* KPI 2 — Taux de completion */}
-          <div className={shared.card}>
-            <div
-              className={local.flexCenterGap8Success}
-            >
-              <TrendingUp size={20} aria-hidden="true" />
-              <span
-                className={`${shared.mutedText} ${local.m0Text85}`}
-
-              >
-                Taux de complétion
-              </span>
-            </div>
-            <p className={local.m0Text2Bold}>
-              {completionRate}
-              <span
-                className={local.text1MutedMl2}
-              >
-                %
-              </span>
-            </p>
-            <p className={`${shared.mutedText} ${local.text8}`}>
-              {completedTrips} trajet{completedTrips > 1 ? "s" : ""} complété
-              {completedTrips > 1 ? "s" : ""} sur {totalTrips}
-            </p>
-          </div>
-
-          {/* KPI 3 — Taux d'annulation */}
-          <div className={shared.card}>
-            <div
-              className={local.flexCenterGap8Danger}
-            >
-              <AlertTriangle size={20} aria-hidden="true" />
-              <span
-                className={`${shared.mutedText} ${local.m0Text85}`}
-
-              >
-                Taux d&apos;annulation
-              </span>
-            </div>
-            <p className={local.m0Text2Bold}>
-              {cancellationRate}
-              <span
-                className={local.text1MutedMl2}
-              >
-                %
-              </span>
-            </p>
-            <p className={`${shared.mutedText} ${local.text8}`}>
-              {cancelledTrips} trajet{cancelledTrips > 1 ? "s" : ""} annulé
-              {cancelledTrips > 1 ? "s" : ""}
-            </p>
-          </div>
-
-          {/* KPI 4 — Signalements en attente */}
-          <div className={shared.card}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                color:
-                  pendingReportsCount > 0
-                    ? "var(--color-danger)"
-                    : "var(--color-success)",
-              }}
-            >
-              <ThumbsUp size={20} aria-hidden="true" />
-              <span
-                className={`${shared.mutedText} ${local.m0Text85}`}
-
-              >
-                Signalements en attente
-              </span>
-            </div>
-            <p className={local.m0Text2Bold}>
-              {pendingReportsCount}
-            </p>
-            <p className={`${shared.mutedText} ${local.text8}`}>
-              {pendingReportsCount === 0
-                ? "Aucun signalement à traiter"
-                : `${pendingReportsCount} signalement${pendingReportsCount > 1 ? "s" : ""} nécessite${pendingReportsCount > 1 ? "nt" : ""} une action`}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Classement des conducteurs ─────────────────────────────────────── */}
       <section className={shared.section}>
         <div className={shared.sectionHeader}>
           <div>
-            <h2
-              className={local.flexCenterGap8M0}
-            >
-              <Award size={20} aria-hidden="true" />
-              Classement des conducteurs
-            </h2>
-            <p className={`${shared.mutedText} ${local.mt4}`}>
-              {driverRankings.length} conducteur
-              {driverRankings.length > 1 ? "s" : ""} actif
-              {driverRankings.length > 1 ? "s" : ""} sur la plateforme
-            </p>
-          </div>
-        </div>
-
-        {tripsLoading ? (
-          <p className={shared.emptyState}>Chargement du classement…</p>
-        ) : driverRankings.length === 0 ? (
-          <p className={shared.emptyState}>
-            Aucun trajet enregistré. Le classement des conducteurs s&apos;affichera
-            dès que des trajets seront publiés.
-          </p>
-        ) : (
-          <div className={shared.tableWrapper}>
-            <table className={shared.table}>
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Conducteur</th>
-                  <th>Trajets complétés</th>
-                  <th>Annulés</th>
-                  <th>Note estimée</th>
-                  <th>Évaluation</th>
-                </tr>
-              </thead>
-              <tbody>
-                {driverRankings.map((driver, index) => (
-                  <tr key={driver.driverId}>
-                    {/* Rang */}
-                    <td>
-                      <span className={shared.mutedText}>
-                        {index + 1}
-                      </span>
-                    </td>
-
-                    {/* Nom du conducteur */}
-                    <td>
-                      <strong>{driver.driverName}</strong>
-                      <br />
-                      <small className={shared.mutedText}>
-                        {driver.total} trajet{driver.total > 1 ? "s" : ""} au total
-                      </small>
-                    </td>
-
-                    {/* Trajets complétés */}
-                    <td>
-                      <span className={shared.successText}>
-                        {driver.completed}
-                      </span>
-                    </td>
-
-                    {/* Trajets annulés */}
-                    <td>
-                      {driver.cancelled > 0 ? (
-                        <span className={shared.errorText}>
-                          {driver.cancelled}
-                        </span>
-                      ) : (
-                        <span className={shared.mutedText}>0</span>
-                      )}
-                    </td>
-
-                    {/* Note estimée avec étoiles */}
-                    <td>
-                      <span className={local.bold}>
-                        {driver.estimatedRating}
-                      </span>{" "}
-                      {renderStars(driver.estimatedRating)}
-                    </td>
-
-                    {/* Badge d'évaluation */}
-                    <td>{ratingBadge(driver.estimatedRating)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {/* ── Signalements récents ───────────────────────────────────────────── */}
-      <section className={shared.section}>
-        <div className={shared.sectionHeader}>
-          <div>
-            <h2 className={local.m0}>Signalements récents</h2>
-            <p className={`${shared.mutedText} ${local.mt4}`}>
-              Les 5 derniers signalements reçus (tous statuts)
-            </p>
+            <h2 className={styles.h2}>Signalements récents</h2>
+            <p className={styles.sectionHint}>Les 5 derniers reçus, tous statuts confondus.</p>
           </div>
           <Link href="/reports" className={shared.secondaryButton}>
             Voir tous les signalements
           </Link>
         </div>
-
-        {recentLoading ? (
+        {recent.isLoading ? (
           <p className={shared.emptyState}>Chargement des signalements…</p>
-        ) : recentError ? (
+        ) : recent.error ? (
           <p className={shared.errorText} role="alert">
             Impossible de charger les signalements récents.
           </p>
-        ) : !recentReportsData?.reports.length ? (
-          <p className={shared.emptyState}>
-            Aucun signalement pour l&apos;instant.
-          </p>
+        ) : !recent.data?.reports?.length ? (
+          <p className={shared.emptyState}>Aucun signalement pour l&apos;instant.</p>
         ) : (
           <div className={shared.tableWrapper}>
             <table className={shared.table}>
@@ -518,7 +278,7 @@ export default function EvaluationsPage() {
                 </tr>
               </thead>
               <tbody>
-                {recentReportsData.reports.map((report) => (
+                {recent.data.reports.map((report) => (
                   <tr key={report.id}>
                     <td>
                       <strong>
@@ -532,20 +292,12 @@ export default function EvaluationsPage() {
                         ? `${report.reporter.firstName} ${report.reporter.lastName}`.trim()
                         : `Compte désactivé (réf. ${report.reporterId.slice(0, 8)})`}
                     </td>
+                    <td>{REASON_LABEL[report.reason] ?? report.reason}</td>
+                    <td className={shared.mutedText}>{report.tripRoute ?? "—"}</td>
                     <td>
-                      {REASON_LABEL[report.reason] ?? report.reason}
+                      <span className={reportBadge(report.status)}>{REPORT_STATUS_LABEL[report.status] ?? report.status}</span>
                     </td>
-                    <td className={shared.mutedText}>
-                      {report.tripRoute ?? "—"}
-                    </td>
-                    <td>
-                      <span className={reportBadgeClass(report.status)}>
-                        {REPORT_STATUS_LABEL[report.status] ?? report.status}
-                      </span>
-                    </td>
-                    <td className={shared.mutedText}>
-                      {formatDate(report.createdAt)}
-                    </td>
+                    <td className={shared.mutedText}>{formatDate(report.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -554,84 +306,34 @@ export default function EvaluationsPage() {
         )}
       </section>
 
-      {/* ── Seuils de qualité ─────────────────────────────────────────────── */}
       <section className={shared.section}>
-        <div className={shared.sectionHeader}>
-          <h2 className={local.m0}>Seuils de qualité &amp; règles de surveillance</h2>
-        </div>
-
-        <p className={shared.mutedText}>
-          Ces seuils guident les décisions de l&apos;équipe. Ils sont calculés
-          automatiquement à partir des données de la plateforme.
+        <h2 className={styles.h2}>Repères de suivi de l&apos;équipe</h2>
+        <p className={styles.sectionHint}>
+          Ces seuils aident l&apos;équipe de modération à décider quoi examiner en premier. Le back-office ne déclenche aucune sanction à partir d&apos;eux.
         </p>
-
-        <div className={shared.grid}>
-          {/* Seuil note conducteur */}
-          <div className={shared.card}>
-            <p
-              className={local.m0BoldFlexCenterGap6Danger}
-            >
-              <AlertTriangle size={16} aria-hidden="true" />
-              Note &lt; 3,5 → Examen manuel
-            </p>
-            <p className={`${shared.mutedText} ${local.text85}`}>
-              Tout conducteur dont la note estimée est inférieure à{" "}
-              <strong>3,5 / 5</strong> fait l&apos;objet d&apos;un examen manuel
-              par l&apos;équipe de modération. Son compte peut être temporairement
-              suspendu le temps de l&apos;analyse.
-            </p>
-          </div>
-
-          {/* Seuil taux d'annulation */}
-          <div className={shared.card}>
-            <p
-              className={local.m0BoldFlexCenterGap6Warning}
-            >
-              <AlertTriangle size={16} aria-hidden="true" />
-              Annulations &gt; 10 % → Avertissement
-            </p>
-            <p className={`${shared.mutedText} ${local.text85}`}>
-              Un conducteur qui annule plus de <strong>10 %</strong> de ses
-              trajets reçoit un avertissement automatique. Au-delà de{" "}
-              <strong>25 %</strong>, son accès à la création de nouveaux trajets
-              peut être bloqué jusqu&apos;à un entretien avec un modérateur.
-            </p>
-          </div>
-
-          {/* Signalements répétés */}
-          <div className={shared.card}>
-            <p
-              className={local.m0BoldFlexCenterGap6Primary}
-            >
-              <ThumbsUp size={16} aria-hidden="true" />
-              ≥ 3 signalements en attente → Priorité haute
-            </p>
-            <p className={`${shared.mutedText} ${local.text85}`}>
-              Lorsqu&apos;un utilisateur cumule <strong>3 signalements ou plus</strong>{" "}
-              sans décision, son dossier est marqué comme prioritaire et doit
-              être traité dans les <strong>48 heures</strong>.
-            </p>
-          </div>
-
-          {/* Lecture de la note estimée */}
-          <div className={shared.card}>
-            <p
-              className={local.m0BoldFlexCenterGap6Success}
-            >
-              <Star size={16} aria-hidden="true" />
-              Comment lire la note estimée ?
-            </p>
-            <p className={`${shared.mutedText} ${local.text85}`}>
-              La note est calculée comme{" "}
-              <code className={local.fontMonospace}>
-                3,5 + (complétés / total × 1,5)
-              </code>
-              . Elle reflète la <strong>fiabilité</strong> du conducteur (sa
-              capacité à mener ses trajets à terme), pas les avis passagers qui
-              ne sont pas encore collectés en v1.
-            </p>
-          </div>
-        </div>
+        <ul className={styles.guides}>
+          <li>
+            <AlertTriangle size={16} aria-hidden="true" className={styles.guideIconBad} />
+            <div>
+              <strong>Note inférieure à 3,5 sur au moins 3 notes</strong>
+              <span>Examiner les avis et les signalements du conducteur, puis le contacter.</span>
+            </div>
+          </li>
+          <li>
+            <AlertTriangle size={16} aria-hidden="true" className={styles.guideIconWarn} />
+            <div>
+              <strong>Plus de 25 % d&apos;annulations</strong>
+              <span>Vérifier les motifs d&apos;annulation et proposer un entretien.</span>
+            </div>
+          </li>
+          <li>
+            <MessageSquareWarning size={16} aria-hidden="true" className={styles.guideIconWarn} />
+            <div>
+              <strong>3 signalements ou plus en attente pour une même personne</strong>
+              <span>Traiter le dossier en priorité, sous 48 heures.</span>
+            </div>
+          </li>
+        </ul>
       </section>
     </div>
   );

@@ -62,6 +62,19 @@ export interface UpdateReportStatusPayload {
   adminNotes?: string;
 }
 
+// The status endpoint returns the public projection, not the admin identities.
+export type ReportStatusResponse = Pick<UserReport,
+  "id" | "reporterId" | "reportedUserId" | "reason" | "description" | "status" |
+  "tripId" | "bookingId" | "createdAt" | "reviewedAt"
+>;
+
+export interface BulkReportStatusResponse {
+  results: { id: string; success: boolean; statusCode?: number; message?: string }[];
+  total: number;
+  succeeded: number;
+  failed: number;
+}
+
 export const reportsApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
     getReports: builder.query<UserReportsResponse, ListUserReportsQuery | void>({
@@ -71,7 +84,7 @@ export const reportsApi = baseApi.injectEndpoints({
     }),
 
     updateReportStatus: builder.mutation<
-      UserReport,
+      ReportStatusResponse,
       { reportId: string; body: UpdateReportStatusPayload }
     >({
       query: ({ reportId, body }) => ({
@@ -81,8 +94,24 @@ export const reportsApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ["Reports", "Dashboard"],
     }),
+
+    bulkUpdateReportStatus: builder.mutation<
+      BulkReportStatusResponse,
+      UpdateReportStatusPayload & { ids: string[] }
+    >({
+      query: (body) => ({
+        url: "/safety/admin/reports/bulk-status",
+        method: "POST",
+        body,
+      }),
+      invalidatesTags: ["Reports", "Dashboard"],
+    }),
   }),
   overrideExisting: false,
 });
 
-export const { useGetReportsQuery, useUpdateReportStatusMutation } = reportsApi;
+export const {
+  useGetReportsQuery,
+  useUpdateReportStatusMutation,
+  useBulkUpdateReportStatusMutation,
+} = reportsApi;

@@ -30,6 +30,22 @@ export interface StoreRecord {
   isCurrent: boolean;
   content: Record<string, unknown>;
 }
+export interface StoreDiagnostics {
+  generatedAt: string;
+  scheduled: boolean;
+  platforms: {
+    platform: StorePlatform;
+    appId: string | null;
+    checkedAt: string | null;
+    sources: {
+      task: Exclude<StoreTask, "connection">;
+      state: "disabled" | "configuration_required" | "unavailable" | "unchecked" | "ready";
+      reasonCode: string | null;
+      missingVariables: string[];
+      lastJob: Pick<StoreJob, "id" | "state" | "processed" | "errorCode" | "createdAt" | "completedAt"> | null;
+    }[];
+  }[];
+}
 export interface StoreWorkflow {
   recordId: string;
   revision: number;
@@ -178,6 +194,10 @@ export const storesApi = baseApi.injectEndpoints({
       query: () => prefix + "/status",
       providesTags: ["StoreManagement"],
     }),
+    getStoreDiagnostics: builder.query<StoreDiagnostics, void>({
+      query: () => prefix + "/diagnostics",
+      providesTags: ["StoreManagement"],
+    }),
     getStoreDashboard: builder.query<StoreDashboard, Params>({
       query: (params) => ({ url: prefix + "/dashboard", params }),
       providesTags: ["StoreManagement"],
@@ -313,6 +333,7 @@ export const storesApi = baseApi.injectEndpoints({
     >({
       query: (body) => ({
         url: prefix + "/reports/export",
+        timeout: 120_000,
         method: "POST",
         body,
         responseHandler: (response) =>
@@ -324,6 +345,7 @@ export const storesApi = baseApi.injectEndpoints({
 });
 export const {
   useGetStoreStatusQuery,
+  useGetStoreDiagnosticsQuery,
   useGetStoreDashboardQuery,
   useGetStoreDownloadsQuery,
   useGetStoreRecordsQuery,

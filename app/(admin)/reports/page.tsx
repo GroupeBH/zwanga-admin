@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Info, RotateCcw } from "lucide-react";
 
 import {
   useGetReportsQuery,
+  useBulkUpdateReportStatusMutation,
   useUpdateReportStatusMutation,
   type ReportReason,
   type ReportStatus,
@@ -14,7 +15,7 @@ import {
   type UserReportParty,
 } from "@/lib/features/reports/reportsApi";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
-import { bulkSummary, runBulk } from "@/lib/utils/runBulk";
+import { bulkSummary } from "@/lib/utils/runBulk";
 import { useUrlState } from "@/lib/utils/useUrlState";
 import { BulkBar } from "@/app/components/ui/DataTable";
 import { confirmAction, notify, promptText } from "@/app/components/ui/Feedback";
@@ -89,6 +90,7 @@ export default function ReportsPage() {
   const [decision, setDecision] = useState<ReportStatusDecision>("under_review");
   const [adminNotes, setAdminNotes] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const actionInFlight = useRef(false);
 
   useEffect(() => {
     const next = search.trim();
@@ -101,27 +103,35 @@ export default function ReportsPage() {
     return () => clearTimeout(timeout);
   }, [search, debouncedSearch, setPage]);
 
-  const { data, isFetching, isLoading, isError, error } = useGetReportsQuery({
+  const { currentData: data, isFetching, isLoading, isError, error, refetch } = useGetReportsQuery({
     page,
     limit: LIMIT,
     status: statusFilter === "all" ? undefined : statusFilter,
     reason: reasonFilter === "all" ? undefined : reasonFilter,
     search: debouncedSearch || undefined,
+  }, {
+    pollingInterval: 30_000,
+    skipPollingIfUnfocused: true,
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
+    refetchOnMountOrArgChange: true,
   });
   const [updateReportStatus, { isLoading: isUpdating }] = useUpdateReportStatusMutation();
+  const [bulkUpdateReportStatus] = useBulkUpdateReportStatusMutation();
 
   const reports = useMemo(() => data?.reports ?? [], [data]);
-  const total = data?.total ?? 0;
+  const total = data?.total;
   const selected = reports.find((report) => report.id === selectedId) ?? null;
   const hasFilters =
     statusFilter !== "all" || reasonFilter !== "all" || Boolean(debouncedSearch);
   const pendingCount = reports.filter((report) => report.status === "pending").length;
+  const actionsDisabled = isFetching || isError || isUpdating || progress !== null;
 
   // Le formulaire de decision suit le dossier affiche.
   useEffect(() => {
     if (!selected) return;
     setActionError(null);
-    setDecision(selected.status === "pending" ? "under_review" : "resolved");
+    setDecision(selected.status === "pending" ? "under_review" : selected.status);
     setAdminNotes(selected.adminNotes ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id]);
@@ -153,7 +163,8 @@ export default function ReportsPage() {
   };
 
   const submitDecision = async () => {
-    if (!selected) return;
+    if (!selected || actionsDisabled || actionInFlight.current) return;
+    actionInFlight.current = true;
     setActionError(null);
     try {
       await updateReportStatus({
@@ -169,10 +180,13 @@ export default function ReportsPage() {
       setActionError(
         getApiErrorMessage(mutationError, "La décision n’a pas pu être enregistrée.")
       );
+    } finally {
+      actionInFlight.current = false;
     }
   };
 
   const bulkDecide = async (status: ReportStatusDecision) => {
+    if (actionsDisabled || actionInFlight.current) return;
     const targets = reports.filter((report) => checked.has(report.id));
     if (!targets.length) return;
     const note = await promptText({
@@ -184,21 +198,27 @@ export default function ReportsPage() {
       required: status !== "under_review",
     });
     if (note === null) return;
-    const result = await runBulk(
-      targets,
-      (report) =>
-        updateReportStatus({
-          reportId: report.id,
-          body: { status, adminNotes: note || undefined },
-        }).unwrap(),
-      (done, count) => setProgress({ done, total: count })
-    );
-    setProgress(null);
-    setChecked(new Set(result.failed.map(({ item }) => item.id)));
-    notify(
-      bulkSummary(result.succeeded, result.failed.length, "signalement"),
-      result.failed.length ? "error" : "success"
-    );
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
+    setProgress({ done: 0, total: targets.length });
+    try {
+      const result = await bulkUpdateReportStatus({
+        ids: targets.map(({ id }) => id), status, adminNotes: note || undefined,
+      }).unwrap();
+      // Only explicit successes may be removed from the selection.
+      const succeeded = new Set(result.results.filter((item) => item.success).map(({ id }) => id));
+      const failed = targets.filter(({ id }) => !succeeded.has(id));
+      setChecked(new Set(failed.map(({ id }) => id)));
+      notify(
+        bulkSummary(targets.length - failed.length, failed.length, "signalement"),
+        failed.length ? "error" : "success"
+      );
+    } catch (mutationError) {
+      notify(getApiErrorMessage(mutationError, "Traitement non confirmé. Actualisez les signalements avant de réessayer."), "error");
+    } finally {
+      actionInFlight.current = false;
+      setProgress(null);
+    }
   };
 
   const toggleChecked = (id: string) =>
@@ -225,8 +245,10 @@ export default function ReportsPage() {
           Tout sélectionner sur cette page
         </label>
       ) : null}
-      {isLoading ? (
+      {!data && isFetching ? (
         <SkeletonList />
+      ) : isError && !data ? (
+        <p className={shared.mutedText}>Les signalements ne sont pas disponibles. Réessayez le chargement.</p>
       ) : reports.length === 0 ? (
         <p className={shared.emptyState}>
           {hasFilters
@@ -368,7 +390,7 @@ export default function ReportsPage() {
           type="button"
           className={shared.primaryButton}
           onClick={() => void submitDecision()}
-          disabled={isUpdating}
+          disabled={actionsDisabled}
         >
           {isUpdating ? "Enregistrement…" : "Enregistrer et passer au suivant"}
         </button>
@@ -378,7 +400,7 @@ export default function ReportsPage() {
     <QueueEmptyDetail>
       {reports.length
         ? "Choisissez un signalement dans la liste pour le traiter."
-        : "Rien à afficher pour ces filtres."}
+        : isError ? "Chargement des signalements indisponible." : "Rien à afficher pour ces filtres."}
     </QueueEmptyDetail>
   );
 
@@ -389,11 +411,14 @@ export default function ReportsPage() {
           <div>
             <h1>Signalements</h1>
             <p className={shared.filterSummary}>
-              {total} signalement{total > 1 ? "s" : ""}
+              {total === undefined ? (isError ? "Données indisponibles" : "Chargement…") : `${total} signalement${total > 1 ? "s" : ""}`}
               {pendingCount > 0 ? ` · ${pendingCount} à traiter sur cette page` : ""}
             </p>
           </div>
           <div className={shared.toolbar}>
+            <button type="button" className={shared.secondaryButton} onClick={() => void refetch()} disabled={isFetching}>
+              Actualiser
+            </button>
             <div className={shared.filterField}>
               <label className={shared.filterLabel} htmlFor="reports-search">
                 Rechercher une personne
@@ -466,19 +491,22 @@ export default function ReportsPage() {
         {isError ? (
           <p className={shared.errorText} role="alert">
             {getApiErrorMessage(error, "Impossible de charger les signalements pour le moment.")}
+            {data ? " Les dernières données reçues restent affichées." : ""}{" "}
+            <button type="button" className={shared.secondaryButton} onClick={() => void refetch()} disabled={isFetching}>Réessayer</button>
           </p>
         ) : null}
 
         <BulkBar count={checked.size} onClear={() => setChecked(new Set())} progress={progress}>
-          <button type="button" className={shared.secondaryButton} onClick={() => void bulkDecide("under_review")}>
+          <button type="button" className={shared.secondaryButton} disabled={actionsDisabled} onClick={() => void bulkDecide("under_review")}>
             Passer en examen
           </button>
-          <button type="button" className={shared.secondaryButton} onClick={() => void bulkDecide("resolved")}>
+          <button type="button" className={shared.secondaryButton} disabled={actionsDisabled} onClick={() => void bulkDecide("resolved")}>
             Marquer résolus
           </button>
           <button
             type="button"
             className={shared.secondaryButton}
+            disabled={actionsDisabled}
             onClick={async () => {
               if (
                 await confirmAction({
@@ -504,15 +532,15 @@ export default function ReportsPage() {
           />
         </div>
 
-        <Pagination
+        {data ? <Pagination
           page={page}
           limit={LIMIT}
-          total={total}
+          total={data.total}
           pageCount={reports.length}
           onChange={setPage}
           disabled={isFetching}
           noun="signalements"
-        />
+        /> : null}
       </section>
     </div>
   );

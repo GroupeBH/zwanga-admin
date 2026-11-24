@@ -31,12 +31,17 @@ import { clearAuthTokens } from "@/lib/utils/cookies";
 import { setAuthenticated } from "@/lib/features/auth/authSlice";
 
 import styles from "./Topbar.module.css";
+import { adminLocation } from './navigation';
 
-const SEARCH_TARGET = "/users";
+/* Recherche globale : personnes, trajets, paiements et tickets (GET /admin/search). */
+const SEARCH_TARGET = "/search";
 
 /* Une notification doit mener a l'ecran qui permet d'agir. L'ordre compte:
    les motifs les plus precis passent avant les plus larges. */
 const NOTIFICATION_TARGETS: Array<{ pattern: RegExp; href: string }> = [
+  { pattern: /app_update|mise à jour|update_campaign/, href: '/app-updates' },
+  { pattern: /store_|google_play|app_store/, href: '/stores' },
+  { pattern: /partner_space_created|nouvel espace partenaire/, href: "/espaces-partenaires" },
   { pattern: /report|signalement/, href: "/reports" },
   { pattern: /support|ticket/, href: "/support" },
   { pattern: /kyc/, href: "/kyc" },
@@ -79,6 +84,7 @@ export const Topbar = () => {
   const [searchDraft, setSearchDraft] = useState("");
   const panelRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
+  const location = adminLocation(pathname);
   const router = useRouter();
   /* Le champ reflète la recherche active de la liste des utilisateurs. La
      lecture passe par l'URL du navigateur et non par useSearchParams: ce
@@ -224,8 +230,8 @@ export const Topbar = () => {
         </button>
 
         <div className={styles.workspaceMeta}>
-          <strong>ZWANGA HQ</strong>
-          <span suppressHydrationWarning>{dateLabel}</span>
+          <strong>{location.label}</strong>
+          <span suppressHydrationWarning>{location.group} · {dateLabel}</span>
         </div>
 
         {marketer ? null : (
@@ -240,8 +246,8 @@ export const Topbar = () => {
           <input
             type="search"
             name="q"
-            aria-label="Rechercher un utilisateur"
-            placeholder="Rechercher une personne (nom, email, téléphone)"
+            aria-label="Rechercher dans Zwanga"
+            placeholder="Personne, téléphone, trajet, paiement, ticket"
             value={searchDraft}
             onChange={(event) => setSearchDraft(event.target.value)}
           />

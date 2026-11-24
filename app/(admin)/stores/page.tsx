@@ -26,6 +26,7 @@ import { StoreDownloads } from "./StoreDownloads";
 import { STORE_DOWNLOAD_REFRESH } from "@/lib/features/stores/storePresentation";
 import { StoreVersion, StoreVersionComparison } from "./StoreVersions";
 import { StoreMonitoring } from "./StoreMonitoring";
+import { StoreAvailability } from "./StoreAvailability";
 import { StatusBadge } from "./StoreCharts";
 import {
   jobTone,
@@ -41,6 +42,7 @@ import shared from "../styles/page.module.css";
 import { confirmAction } from "@/app/components/ui/Feedback";
 
 import { SkeletonCards } from "@/app/components/ui/Skeleton";
+import { validStoreRange, readStoreWorkspace, storeWorkspaceQuery, storeIssueMessage } from '@/lib/features/stores/storeWorkspace';
 
 const tabs = [
   ["monitoring", "Supervision", "store.analytics.read"],
@@ -86,6 +88,9 @@ export default function StoresPage() {
     [version, setVersion] = useState("");
   const [message, setMessage] = useState(""),
     [topic, setTopic] = useState("global");
+  const [hydrated, setHydrated] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const rangeValid = validStoreRange(from, to);
   const permissions = status.data?.permissions ?? [],
     enabled = !!status.data?.enabled,
     can = (permission: string) => permissions.includes(permission);
@@ -105,24 +110,26 @@ export default function StoresPage() {
     .map(([value]) => value);
   const activeTopic = reportTopics.includes(topic) ? topic : reportTopics[0];
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search);
-    if (q.get("tab")) setTab(q.get("tab")!);
-    if (["google", "apple"].includes(q.get("platform") ?? ""))
-      setPlatform(q.get("platform") as StorePlatform);
-    for (const [key, set] of [
-      ["from", setFrom],
-      ["to", setTo],
-    ] as const) {
-      const value = q.get(key);
-      if (value && /^\d{4}-\d{2}-\d{2}$/.test(value)) set(value);
-    }
+    const restore = () => {
+      const value = readStoreWorkspace(window.location.search, date(29), date());
+      setTab(value.tab); setPlatform(value.platform); setFrom(value.from); setTo(value.to); setPage(value.page);
+      setCountry(value.country); setVersion(value.version); setRating(value.rating); setSearch(value.search);
+      setResponse(value.response); setReviewStatus(value.reviewStatus); setMetric(value.metric); setHydrated(true);
+    };
+    restore();
+    window.addEventListener('popstate', restore);
+    return () => window.removeEventListener('popstate', restore);
   }, []);
+  useEffect(() => {
+    if (!hydrated) return;
+    const query = storeWorkspaceQuery({ tab, platform, from, to, page, country, version, rating, search, response, reviewStatus, metric });
+    if (window.location.search !== `?${query}`) window.history.replaceState(null, '', `/stores?${query}`);
+  }, [hydrated, tab, platform, from, to, page, country, version, rating, search, response, reviewStatus, metric]);
   const changeTab = (value: string) => {
     setTab(value);
     setPage(1);
-    const q = new URLSearchParams({ tab: value, from, to });
-    if (platform) q.set("platform", platform);
-    window.history.replaceState(null, "", `/stores?${q}`);
+    const query = storeWorkspaceQuery({ tab: value, platform, from, to, page: 1, country, version, rating, search, response, reviewStatus, metric });
+    if (window.location.search !== `?${query}`) window.history.pushState(null, '', `/stores?${query}`);
   };
   const params = {
     from,
@@ -133,7 +140,7 @@ export default function StoresPage() {
   };
   const dashboard = useGetStoreDashboardQuery(params, {
     ...STORE_DOWNLOAD_REFRESH,
-    skip: !enabled || current !== "overview",
+    skip: !enabled || !hydrated || !rangeValid || current !== "overview",
   });
   const kind =
     current === "reviews"
@@ -160,12 +167,13 @@ export default function StoresPage() {
     {
       skip:
         !enabled ||
+        !hydrated || !rangeValid ||
         !["reviews", "versions", "builds", "vitals"].includes(current ?? ""),
     },
   );
   const metrics = useGetStoreMetricsQuery(
     { ...params, page, limit: 100, metric: metric || undefined },
-    { ...STORE_DOWNLOAD_REFRESH, skip: !enabled || current !== "metrics" },
+    { ...STORE_DOWNLOAD_REFRESH, skip: !enabled || !hydrated || !rangeValid || current !== "metrics" },
   );
   const catalog = useGetStoreMetricCatalogQuery(undefined, {
     skip: !enabled || !can("store.analytics.read"),
@@ -186,11 +194,12 @@ export default function StoresPage() {
     [requestApple, appleState] = useRequestAppleAnalyticsMutation(),
     [exportReport, exportState] = useExportStoreReportMutation();
   const run = async (operation: () => Promise<unknown>, success: string) => {
+    setActionError(''); setMessage('');
     try {
       await operation();
       setMessage(success);
     } catch (error) {
-      setMessage(
+      setActionError(
         getApiErrorMessage(
           error,
           "Action non confirmée. Consultez le détail avant de recommencer.",
@@ -200,6 +209,7 @@ export default function StoresPage() {
   };
   const start = (provider: StorePlatform, task: StoreTask) =>
     void run(async () => {
+      if (!rangeValid) throw new Error('Choisissez une période valide de 93 jours maximum.');
       const key = JSON.stringify({ provider, task, from, to });
       await sync({
         platform: provider,
@@ -298,6 +308,7 @@ export default function StoresPage() {
           </Link>
         )}
       </header>
+    {enabled && !status.data?.scheduled && <section className={shared.section} role="status"><strong>Synchronisation automatique arrêtée</strong><p className={shared.mutedText}>Les données affichées proviennent du dernier import. Vous pouvez lancer une synchronisation manuelle ; la planification automatique doit être activée sur le serveur.</p>{can("store.sync.read") && <button type="button" className={shared.secondaryButton} onClick={() => changeTab('syncs')}>Voir les synchronisations</button>}</section>}
       {!enabled ? (
         <section className={shared.section}>
           <h2>Module désactivé</h2>
@@ -453,6 +464,7 @@ export default function StoresPage() {
                 </>
               )}
             </div>
+            <button type="button" className={shared.secondaryButton} onClick={() => { setPlatform(''); setFrom(date(29)); setTo(date()); setCountry(''); setVersion(''); setSearch(''); setRating(''); setResponse(''); setReviewStatus(''); setMetric(''); setPage(1); }}>Réinitialiser les filtres</button>
             <p>
               Les jours absents sont indisponibles, pas nuls. Les filtres
               pays/version dépendent des dimensions exposées par chaque source.
@@ -469,26 +481,42 @@ export default function StoresPage() {
               </button>
             </p>
           )}
+          {actionError && <p role="alert" className={shared.errorText}>{actionError}</p>}
+          {!rangeValid && <p role="alert" className={shared.errorText}>Choisissez deux dates valides, dans le bon ordre, sur 93 jours maximum et sans date future.</p>}
+          {!current && <p role="status">Votre compte n’a accès à aucune rubrique Stores. Demandez les autorisations nécessaires à un administrateur.</p>}
           {error && (
             <p role="alert" className={shared.errorText}>
               {getApiErrorMessage(
                 error,
                 "Données temporairement indisponibles.",
               )}
+              <button type="button" className={shared.secondaryButton} onClick={() => {
+                if (current === 'overview') void dashboard.refetch();
+                else if (current === 'metrics') void metrics.refetch();
+                else if (current === 'syncs') void jobs.refetch();
+                else if (current === 'alerts') void alerts.refetch();
+                else if (['reviews', 'versions', 'builds', 'vitals'].includes(current ?? '')) void records.refetch();
+              }}>Réessayer</button>
             </p>
           )}
           {(dashboard.isFetching ||
             records.isFetching ||
             metrics.isFetching ||
             jobs.isFetching) && <p role="status">Actualisation des données…</p>}
-          {current === "monitoring" && status.data && (
+          {hydrated && status.data && ['monitoring', 'overview', 'metrics', 'reviews', 'versions', 'builds', 'vitals'].includes(current ?? '') && <StoreAvailability
+            status={status.data} platform={platform || undefined}
+            task={current === 'reviews' ? 'reviews' : ['versions', 'builds'].includes(current ?? '') ? 'catalog' : current === 'vitals' ? 'vitals' : undefined}
+            openTab={changeTab} start={start} importing={syncState.isLoading} validRange={rangeValid}
+          />}
+          {current === 'builds' && <p className={shared.helpText}>Les builds et TestFlight concernent Apple. Pour Google Play, consultez Versions et les pistes de diffusion.</p>}
+          {hydrated && rangeValid && current === "monitoring" && status.data && (
             <StoreMonitoring
               filters={params}
               status={status.data}
               openTab={changeTab}
             />
           )}
-          {["overview", "metrics"].includes(current ?? "") &&
+          {hydrated && rangeValid && ["overview", "metrics"].includes(current ?? "") &&
             can("store.analytics.read") && (
               <StoreDownloads
                 filters={params}
@@ -654,7 +682,7 @@ export default function StoresPage() {
                     {f.completedAt
                       ? new Date(f.completedAt).toLocaleString("fr-FR")
                       : "Aucun import terminé"}{" "}
-                    {f.errorCode}
+                    {f.errorCode && storeIssueMessage(f.errorCode)}
                   </p>
                 ))}
                 {dashboard.currentData.notes.map((note) => (
@@ -791,7 +819,7 @@ export default function StoresPage() {
                   </select>
                 </label>
               </div>
-              {records.data?.items.map((r) => (
+              {records.currentData?.items.map((r) => (
                 <StoreReview
                   key={r.id}
                   record={r}
@@ -802,7 +830,7 @@ export default function StoresPage() {
                   done={setMessage}
                 />
               ))}
-              {records.data && pagination(records.data.total, 25)}
+              {records.currentData && pagination(records.currentData.total, 25)}
             </>
           )}
           {["versions", "builds", "vitals"].includes(current ?? "") && (
@@ -812,7 +840,7 @@ export default function StoresPage() {
                 Dernier état importé ; les états officiels ne sont pas des
                 décisions prises par Zwanga.
               </p>
-              {records.data?.items.map((r) =>
+              {records.currentData?.items.map((r) =>
                 current === "vitals" ? (
                   <details key={r.id}>
                     <summary>
@@ -843,10 +871,10 @@ export default function StoresPage() {
                   signifie pas absence d’erreur.
                 </p>
               )}
-              {records.data && pagination(records.data.total, 25)}
+              {records.currentData && pagination(records.currentData.total, 25)}
             </section>
           )}
-          {["versions", "metrics"].includes(current ?? "") &&
+          {hydrated && rangeValid && ["versions", "metrics"].includes(current ?? "") &&
             can("store.analytics.read") && (
               <StoreVersionComparison from={from} to={to} />
             )}
@@ -860,6 +888,8 @@ export default function StoresPage() {
                     .map((p) => (
                       <fieldset key={p}>
                         <legend>{label(STORE_PLATFORM_LABEL, p)}</legend>
+                        {status.data?.platforms.find(item => item.platform === p)?.configured !== true && <p>Accès serveur incomplet. Vérifiez la rubrique Configuration avant de lancer un import.</p>}
+                        {p === 'google' && status.data?.features?.googleTemporaryEdits === false && <p>La lecture du catalogue Google n’est pas autorisée sur ce serveur. Les autres imports restent disponibles.</p>}
                         {(
                           [
                             "connection",
@@ -871,7 +901,7 @@ export default function StoresPage() {
                         ).map((task) => (
                           <button
                             key={task}
-                            disabled={syncState.isLoading}
+                            disabled={syncState.isLoading || !rangeValid || status.data?.platforms.find(item => item.platform === p)?.configured !== true || (p === 'google' && task === 'catalog' && status.data?.features?.googleTemporaryEdits === false)}
                             className={shared.secondaryButton}
                             onClick={() => start(p, task)}
                           >
@@ -895,7 +925,7 @@ export default function StoresPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {jobs.data?.items.map((j) => (
+                    {jobs.currentData?.items.map((j) => (
                       <tr key={j.id}>
                         <td>
                           {label(STORE_PLATFORM_LABEL, j.platform)} ·{" "}
@@ -916,7 +946,7 @@ export default function StoresPage() {
                           {j.processed} / {j.attempts}
                         </td>
                         <td>{new Date(j.createdAt).toLocaleString("fr-FR")}</td>
-                        <td>{j.errorCode || "—"}</td>
+                        <td>{storeIssueMessage(j.errorCode)}</td>
                         <td>
                           {can("store.sync.execute") &&
                             !["reply", "analytics_request"].includes(j.task) &&
@@ -951,7 +981,7 @@ export default function StoresPage() {
                 Une écriture « unknown » n’est jamais rejouée automatiquement :
                 vérifiez d’abord le résultat dans la console officielle.
               </p>
-              {jobs.data && pagination(jobs.data.total, 25)}
+              {jobs.currentData && pagination(jobs.currentData.total, 25)}
             </section>
           )}
           {current === "configuration" && (
@@ -989,7 +1019,7 @@ export default function StoresPage() {
             <>
               <section className={shared.section}>
                 <h2>Diagnostics actuels</h2>
-                {alerts.data?.items.map((a) => (
+                {alerts.currentData?.items.map((a) => (
                   <p key={a.id}>
                     {label(STORE_PLATFORM_LABEL, a.platform)} ·{" "}
                     {label(STORE_TASK_LABEL, a.task)} : <code>{a.code}</code>
@@ -1024,7 +1054,7 @@ export default function StoresPage() {
               done={setMessage}
             />
           )}
-          {records.data?.total === 0 &&
+          {records.currentData?.total === 0 &&
             ["reviews", "versions", "builds", "vitals"].includes(
               current ?? "",
             ) && (

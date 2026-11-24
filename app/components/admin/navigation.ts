@@ -12,6 +12,7 @@ import {
   Crown,
   Download,
   Gift,
+  HandCoins,
   LayoutDashboard,
   LifeBuoy,
   MapPin,
@@ -24,6 +25,7 @@ import {
   Star,
   Smartphone,
   Store,
+  Truck,
   UserPlus,
   UserRound,
   Users,
@@ -72,6 +74,7 @@ export const navGroups: readonly NavGroup[] = [
       { label: "Conducteurs", href: "/users?role=driver", icon: Car, keywords: "chauffeurs véhicules", paletteOnly: true },
       { label: "Véhicules", href: "/vehicles", icon: CarFront, keywords: "propriétaires plaques voitures motos tricycles" },
       { label: "Validation KYC", href: "/kyc", icon: ShieldCheck, badgeKey: "kyc", keywords: "identité documents" },
+      { label: "Contrôle des flottes", href: "/fleet-registry", icon: Truck, keywords: "flottes partenaires registre véhicules plaques vérification propriétaires" },
     ],
   },
   {
@@ -91,6 +94,7 @@ export const navGroups: readonly NavGroup[] = [
       { label: "Jetons", href: "/tokens", icon: Coins, keywords: "wallet portefeuille" },
       { label: "Abonnements", href: "/subscriptions", icon: Crown, badgeKey: "subscriptions", keywords: "conducteur financement" },
       { label: "Zwanga Services", href: "/pro-services", icon: Briefcase, keywords: "devis démarches" },
+      { label: "Crédit matériel", href: "/asset-credits", icon: HandCoins, keywords: "téléphone crédit financement remboursement conducteurs" },
     ],
   },
   {
@@ -98,6 +102,7 @@ export const navGroups: readonly NavGroup[] = [
     items: [
       { label: "Promotions", href: "/promotions", icon: Gift, keywords: "codes fidélité marketing" },
       { label: "Parrainage", href: "/referrals", icon: Share2, keywords: "filleuls récompenses" },
+      { label: "Espaces partenaires", href: "/espaces-partenaires", icon: Building2, keywords: "organisations demandes activation affiliations flottes" },
       { label: "Agents de terrain", href: "/terrain-agents", icon: Megaphone, keywords: "recrutement crm" },
       { label: "Candidatures agents", href: "/candidatures", icon: UserPlus },
       { label: "Entreprises", href: "/companies", icon: Building2, keywords: "partenaires flottes b2b" },
@@ -111,9 +116,14 @@ export const navGroups: readonly NavGroup[] = [
     ],
   },
   {
+    label: "Applications mobiles",
+    items: [
+      { label: "Mises à jour", href: "/app-updates", icon: Download, keywords: "versions notification push annonces diffusion android ios" },
+    ],
+  },
+  {
     label: "Système",
     items: [
-      { label: "Mises à jour", href: "/app-updates", icon: Download, keywords: "version application" },
       { label: "Paramètres", href: "/settings", icon: Settings, keywords: "configuration" },
       { label: "Profil admin", href: "/profile", icon: UserRound, keywords: "mot de passe compte", paletteOnly: true },
     ],
@@ -142,7 +152,25 @@ export function withStoreNavigation(groups: readonly NavGroup[], permissions: re
   if (permissions.some((p) => p.startsWith('mobile.')) || permissions.includes('store.versions.read'))
     items.push({ label: 'Supervision mobile', href: '/mobile-operations', icon: Smartphone, keywords: 'installations campagnes versions politiques android ios' });
   if (!items.length) return groups;
+  if (groups.some(group => group.label === 'Applications mobiles'))
+    return groups.map(group => group.label === 'Applications mobiles' ? { ...group, items: [...group.items, ...items] } : group);
   return [...groups.slice(0, -1), { label: 'Applications mobiles', items }, ...groups.slice(-1)];
+}
+
+/** A common location label for every admin screen, including nested dossiers. */
+export function adminLocation(pathname: string | null) {
+  const groups = withStoreNavigation(navGroups, ['store.analytics.read', 'mobile.installations.read']);
+  const candidates = groups.flatMap(group => group.items.filter(item => !item.paletteOnly).map(item => ({
+    href: item.href.split('?')[0], label: item.label, group: group.label,
+  }))).sort((a, b) => b.href.length - a.href.length);
+  return candidates.find(item => pathname === item.href || pathname?.startsWith(item.href + '/'))
+    ?? { href: '/dashboard', label: pathname === '/search' ? 'Recherche globale' : 'Administration', group: 'Zwanga' };
+}
+
+export function matchesAdminPage(query: string, item: NavItem, group: string) {
+  const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const text = normalize(`${item.label} ${group} ${item.keywords ?? ''}`);
+  return normalize(query).trim().split(/\s+/).filter(Boolean).every(word => text.includes(word));
 }
 
 /* Un lien actif doit etre unique: "/users?role=driver" ne doit pas allumer

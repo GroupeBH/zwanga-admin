@@ -79,7 +79,12 @@ export type WalletLedgerEntryType =
   | "subscription_reward"
   | "transfer_out"
   | "transfer_in"
-  | "admin_adjustment";
+  | "admin_adjustment"
+  | "withdrawal"
+  | "withdrawal_refund"
+  | "cash_commission"
+  | "cash_commission_refund"
+  | "asset_credit_repayment";
 
 export interface WalletLedgerEntry {
   id: string;

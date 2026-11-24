@@ -5,8 +5,13 @@ import type {
   AdminUserDetailsResponse,
   PaginatedUsersResponse,
   User,
+  UserStatus,
+  Trip, Booking, PaymentTransaction, TripRequest,
 } from "../admin/types";
 import { listProvidesTags, unwrapList } from "@/lib/utils/toList";
+
+export type UserHistoryKind = "trips" | "bookings-passenger" | "bookings-driver" | "payments" | "requests";
+export type UserHistoryRecord = Trip | Booking | PaymentTransaction | TripRequest;
 
 export type AdminUserRoleFilter =
   | "driver"
@@ -29,7 +34,24 @@ export interface UsersQueryParams {
   /** Jour calendaire AAAA-MM-JJ, inclus, fuseau de Kinshasa. */
   registeredTo?: string;
   search?: string;
+  status?: UserStatus;
+  sortBy?: "createdAt" | "updatedAt" | "lastLoginAt" | "name" | "firstName" | "lastName";
+  sortOrder?: "ASC" | "DESC";
 }
+
+export type UsersFilters = Omit<UsersQueryParams, "page" | "limit">;
+
+// List and export share filters; pagination belongs only to the displayed list.
+const usersFilterParams = ({ role, vehicleType, registeredFrom, registeredTo, search, status, sortBy, sortOrder }: UsersFilters) => ({
+  ...(role ? { role } : {}),
+  ...(vehicleType ? { vehicleType } : {}),
+  ...(registeredFrom ? { registeredFrom } : {}),
+  ...(registeredTo ? { registeredTo } : {}),
+  ...(search ? { search } : {}),
+  ...(status ? { status } : {}),
+  ...(sortBy ? { sortBy } : {}),
+  ...(sortOrder ? { sortOrder } : {}),
+});
 
 export interface CreateAdminAccountPayload {
   phone: string;
@@ -44,32 +66,30 @@ export interface ResetAdminAccountPasswordPayload {
   newPassword: string;
 }
 
+export interface VerifyUserPhonePayload {
+  userId: string;
+  phone: string;
+  reason: string;
+}
+
 export const usersApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
     getUsers: builder.query<PaginatedUsersResponse, UsersQueryParams | void>({
       query: ({
         page = 1,
         limit = 10,
-        role,
-        vehicleType,
-        registeredFrom,
-        registeredTo,
-        search,
+        ...filters
       } = {}) => ({
         url: "/admin/users",
         params: {
           page,
           limit,
-          ...(role ? { role } : {}),
-          ...(vehicleType ? { vehicleType } : {}),
-          ...(registeredFrom ? { registeredFrom } : {}),
-          ...(registeredTo ? { registeredTo } : {}),
-          ...(search ? { search } : {}),
+          ...usersFilterParams(filters),
         },
       }),
       serializeQueryArgs: ({ queryArgs }) => {
         const args = queryArgs ?? {};
-        return `users-${args.page ?? 1}-${args.limit ?? 10}-${args.role ?? "all"}-${args.vehicleType ?? "any"}-${args.registeredFrom ?? ""}-${args.registeredTo ?? ""}-${args.search ?? ""}`;
+        return JSON.stringify(["users", args.page ?? 1, args.limit ?? 10, args.role ?? "all", args.vehicleType ?? "any", args.registeredFrom ?? "", args.registeredTo ?? "", args.search ?? "", args.status ?? "", args.sortBy ?? "createdAt", args.sortOrder ?? "DESC"]);
       },
       forceRefetch({ currentArg, previousArg }) {
         return (
@@ -79,7 +99,10 @@ export const usersApi = baseApi.injectEndpoints({
           currentArg?.limit !== previousArg?.limit ||
           currentArg?.registeredFrom !== previousArg?.registeredFrom ||
           currentArg?.registeredTo !== previousArg?.registeredTo ||
-          currentArg?.search !== previousArg?.search
+          currentArg?.search !== previousArg?.search ||
+          currentArg?.status !== previousArg?.status ||
+          currentArg?.sortBy !== previousArg?.sortBy ||
+          currentArg?.sortOrder !== previousArg?.sortOrder
         );
       },
       transformResponse: (response: unknown): PaginatedUsersResponse => {
@@ -97,20 +120,12 @@ export const usersApi = baseApi.injectEndpoints({
     }),
     exportUsersXls: builder.mutation<
       Blob,
-      Pick<
-        UsersQueryParams,
-        "role" | "vehicleType" | "registeredFrom" | "registeredTo" | "search"
-      > | void
+      UsersFilters | void
     >({
-      query: ({ role, vehicleType, registeredFrom, registeredTo, search } = {}) => ({
+      query: (filters = {}) => ({
         url: "/admin/users/export",
-        params: {
-          ...(role ? { role } : {}),
-          ...(vehicleType ? { vehicleType } : {}),
-          ...(registeredFrom ? { registeredFrom } : {}),
-          ...(registeredTo ? { registeredTo } : {}),
-          ...(search ? { search } : {}),
-        },
+        timeout: 120_000,
+        params: usersFilterParams(filters ?? {}),
         responseHandler: async (response) => {
           if (!response.ok) {
             const payload = (await response.json().catch(() => null)) as
@@ -126,7 +141,7 @@ export const usersApi = baseApi.injectEndpoints({
       }),
     }),
     getUserDetails: builder.query<AdminUserDetailsResponse, string>({
-      query: (userId) => `/admin/users/${userId}/details`,
+      query: (userId) => `/admin/users/${userId}/details?view=summary`,
       providesTags: (result, _error, userId) => [
         { type: "Users", id: userId },
         { type: "Rides", id: "LIST" },
@@ -137,6 +152,29 @@ export const usersApi = baseApi.injectEndpoints({
           type: "KYC" as const,
           id: document.id,
         })),
+      ],
+    }),
+    getUserHistory: builder.query<{ data: UserHistoryRecord[]; total: number; nextCursor: string | null }, { userId: string; kind: UserHistoryKind; before?: string }>({
+      query: ({ userId, kind, before }) => ({ url: `/admin/users/${userId}/history/${kind}`, params: { limit: 25, ...(before ? { before } : {}) } }),
+      providesTags: (_result, _error, { userId }) => [
+        { type: "Users", id: userId }, { type: "Rides", id: "LIST" },
+        { type: "Bookings", id: "LIST" }, { type: "Payments", id: "LIST" }, { type: "TripRequests", id: "LIST" },
+      ],
+      keepUnusedDataFor: 30,
+    }),
+    verifyUserPhone: builder.mutation<
+      { userId: string; phone: string; isPhoneVerified: true },
+      VerifyUserPhonePayload
+    >({
+      query: ({ userId, phone, reason }) => ({
+        url: `/admin/users/${encodeURIComponent(userId)}/phone-verification`,
+        method: "PUT",
+        body: { phone, reason },
+      }),
+      invalidatesTags: (_result, _error, { userId }) => [
+        { type: "Users", id: userId },
+        { type: "Users", id: "LIST" },
+        { type: "Users", id: "ADMIN_ACCOUNTS" },
       ],
     }),
     getAdminAccounts: builder.query<AdminAccountsResponse, UsersQueryParams | void>({
@@ -232,6 +270,8 @@ export const {
   useGetUsersQuery,
   useExportUsersXlsMutation,
   useGetUserDetailsQuery,
+  useGetUserHistoryQuery,
+  useVerifyUserPhoneMutation,
   useGetAdminAccountsQuery,
   useCreateAdminAccountMutation,
   useDeactivateAdminAccountMutation,

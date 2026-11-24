@@ -465,6 +465,12 @@ export default function ProServicesPage() {
                 {item.application.description && (
                   <p>{item.application.description}</p>
                 )}
+                {item.status === 'submitted' && item.events.some(event => event.action === 'application_updated' && event.detail?.editMode === 'full' && event.detail.invalidatedQuoteVersion != null) && (
+                  <p className={s.notice}>Le titulaire a modifié sa demande avant d’accepter le devis : l’ancien devis ne peut plus être accepté. Étudiez la demande modifiée et émettez un nouveau devis.</p>
+                )}
+                {item.events.some(event => event.action === 'application_updated' && event.detail?.editMode === 'add_documents') && (
+                  <p className={s.notice}>Des documents ont été ajoutés après engagement. Consultez l’historique pour les examiner séparément : le devis et les paiements existants n’ont pas été modifiés.</p>
+                )}
                 {!!item.customerMessage && (
                   <p className={s.notice}>{item.customerMessage}</p>
                 )}
@@ -507,7 +513,8 @@ export default function ProServicesPage() {
                   {item.events.map((event) => (
                     <p className={s.muted} key={event.id}>
                       {new Date(event.createdAt).toLocaleString("fr-FR")} ·{" "}
-                      {event.action}
+                      {labels[event.action] ?? event.action}
+                      {!!event.detail?.addedDocuments?.length && ` · Documents ajoutés : ${event.detail.addedDocuments.map(code => documentLabel(item.serviceCode, code)).join(', ')}`}
                     </p>
                   ))}
                 </details>

@@ -1,329 +1,534 @@
-/**
- * Page "Zones géographiques" — Zwanga Admin
- *
- * Présente les zones opérationnelles de la plateforme, centrée sur Kinshasa.
- * Comme il n'existe pas d'API dédiée aux zones, on dérive les statistiques
- * à partir des trajets chargés via useGetAllTripsQuery (jusqu'à 500 trajets).
- * Les zones elles-mêmes sont définies statiquement dans KINSHASA_ZONES.
- */
 "use client";
 
-import { useMemo } from "react";
-import { MapPin, Activity, CheckCircle, XCircle, TrendingUp } from "lucide-react";
-import { useGetAllTripsQuery } from "@/lib/features/trips/tripsApi";
+import { useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { MapPin } from "lucide-react";
+import {
+  useGetZonesStatusQuery,
+  useGetZonesQuery,
+  useGetZoneEventsQuery,
+  useGetZoneAssignmentsQuery,
+  useSaveZoneMutation,
+  useUpdateZoneSettingsMutation,
+  type ZoneStatus,
+  type Zone,
+} from "@/lib/features/zones/zonesApi";
+import { parseZoneGeoJson, zonePreview } from "@/lib/features/zones/geometry";
+import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
+import { isSuperAdminRole } from "@/lib/features/auth/adminRoles";
+import { getApiErrorMessage } from "@/lib/utils/apiErrors";
+import { confirmAction } from "@/app/components/ui/Feedback";
 import shared from "../styles/page.module.css";
-
 import local from "./zones.module.css";
 
-// ---------------------------------------------------------------------------
-// Données statiques des zones de Kinshasa
-// ---------------------------------------------------------------------------
-const KINSHASA_ZONES = [
-  { id: "gombe",        name: "Gombe",              description: "Centre-ville, zone commerciale principale",    active: true,  color: "#ff7a00" },
-  { id: "ngaliema",     name: "Ngaliema",            description: "Ouest, quartiers résidentiels",               active: true,  color: "#3dd598" },
-  { id: "limete",       name: "Limete",              description: "Est, zone industrielle et résidentielle",     active: true,  color: "#4ecdc4" },
-  { id: "bandalungwa",  name: "Bandalungwa",         description: "Centre-ouest, quartier animé",                active: true,  color: "#ffe66d" },
-  { id: "lemba",        name: "Lemba",               description: "Sud-est, zone universitaire",                active: true,  color: "#a29bfe" },
-  { id: "matete",       name: "Matete",              description: "Est, zone populaire",                        active: true,  color: "#fd79a8" },
-  { id: "masina",       name: "Masina",              description: "Est lointain, forte densité",                active: false, color: "#636e72" },
-  { id: "mont-ngafula", name: "Mont-Ngafula",        description: "Sud-ouest, zone périphérique",               active: false, color: "#636e72" },
-  { id: "kintambo",     name: "Kintambo",            description: "Ouest, bord du fleuve",                      active: true,  color: "#00b894" },
-  { id: "kinshasa",     name: "Kinshasa (commune)",  description: "Commune centrale",                           active: true,  color: "#e17055" },
-] as const;
-
-type Zone = (typeof KINSHASA_ZONES)[number];
-
-// ---------------------------------------------------------------------------
-// Détection des trajets par zone via mots-clés dans les champs de localisation
-// ---------------------------------------------------------------------------
-function detectTripsForZone(
-  zone: Zone,
-  trips: Array<{ departureLocation: string; arrivalLocation: string }>
-): number {
-  // On utilise le nom de la zone (et son ID sans tiret) comme mots-clés
-  const keywords = [zone.name.toLowerCase(), zone.id.replace("-", " ")];
-
-  return trips.filter((trip) => {
-    const dep = trip.departureLocation.toLowerCase();
-    const arr = trip.arrivalLocation.toLowerCase();
-    return keywords.some((kw) => dep.includes(kw) || arr.includes(kw));
-  }).length;
+function Pager({
+  page,
+  total,
+  setPage,
+}: {
+  page: number;
+  total: number;
+  setPage: (value: number) => void;
+}) {
+  return (
+    <div className={shared.pagination}>
+      <span>
+        {total} résultat(s) · Page {page}
+      </span>
+      <button
+        className={shared.secondaryButton}
+        disabled={page <= 1}
+        onClick={() => setPage(page - 1)}
+      >
+        Précédent
+      </button>
+      <button
+        className={shared.secondaryButton}
+        disabled={page * 20 >= total}
+        onClick={() => setPage(page + 1)}
+      >
+        Suivant
+      </button>
+    </div>
+  );
 }
 
-// ---------------------------------------------------------------------------
-// Composant principal
-// ---------------------------------------------------------------------------
-export default function ZonesPage() {
-  const { data: trips = [], isFetching } = useGetAllTripsQuery({ page: 1, limit: 500 });
+function ZoneWorkspace() {
+  const [tab, setTab] = useState<"zones" | "assignments" | "events">("zones");
+  const [page, setPage] = useState(1);
+  const [editing, setEditing] = useState<Zone | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [priority, setPriority] = useState(0);
+  const [active, setActive] = useState(true);
+  const [geoJson, setGeoJson] = useState("");
+  const [message, setMessage] = useState("");
+  const [failure, setFailure] = useState("");
+  const { data: profile } = useGetCurrentUserProfileQuery();
+  const canWrite = isSuperAdminRole(profile?.user?.role);
+  const zones = useGetZonesQuery(page, { skip: tab !== "zones" });
+  const assignments = useGetZoneAssignmentsQuery(page, {
+    skip: tab !== "assignments",
+    pollingInterval: 30000,
+  });
+  const events = useGetZoneEventsQuery(page, {
+    skip: tab !== "events",
+    pollingInterval: 15000,
+  });
+  const [saveZone, { isLoading: saving }] = useSaveZoneMutation();
+  const query =
+    tab === "zones" ? zones : tab === "assignments" ? assignments : events;
+  const data = query.currentData;
+  const preview = useMemo(() => {
+    if (formOpen) {
+      try {
+        return zonePreview([parseZoneGeoJson(geoJson)]);
+      } catch {
+        return null;
+      }
+    }
+    return zonePreview((zones.currentData?.items ?? []).map((z) => z.geometry));
+  }, [formOpen, geoJson, zones.currentData]);
 
-  // Comptages dérivés des données de trajets
-  const zoneStats = useMemo(
-    () =>
-      KINSHASA_ZONES.map((zone) => ({
-        ...zone,
-        tripCount: detectTripsForZone(zone, trips),
-      })),
-    [trips]
+  function openForm(zone: Zone | null) {
+    setEditing(zone);
+    setName(zone?.name ?? "");
+    setDescription(zone?.description ?? "");
+    setPriority(zone?.priority ?? 0);
+    setActive(zone?.active ?? true);
+    setGeoJson(zone ? JSON.stringify(zone.geometry, null, 2) : "");
+    setFailure("");
+    setMessage("");
+    setFormOpen(true);
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setFailure("");
+    setMessage("");
+    try {
+      const geometry = parseZoneGeoJson(geoJson);
+      if (
+        !(await confirmAction({
+          title: "Enregistrer la zone",
+          message:
+            "Ces limites seront utilisées pour les attributions et les alertes. Les trajets resteront autorisés hors couverture.",
+          confirmLabel: "Enregistrer",
+        }))
+      )
+        return;
+      await saveZone({
+        id: editing?.id,
+        version: editing?.version,
+        body: {
+          name,
+          description,
+          priority,
+          active,
+          geometry: { ...geometry },
+        },
+      }).unwrap();
+      setFormOpen(false);
+      setMessage(
+        "Zone enregistrée. L’attribution des trajets sera actualisée en arrière-plan.",
+      );
+    } catch (error) {
+      setFailure(
+        error instanceof Error
+          ? error.message
+          : getApiErrorMessage(error, "Impossible d’enregistrer la zone."),
+      );
+    }
+  }
+  async function importFile(file?: File) {
+    if (!file) return;
+    setFailure("");
+    try {
+      if (file.size > 250000)
+        throw Error("Fichier trop volumineux (250 Ko maximum).");
+      const text = await file.text();
+      const geometry = parseZoneGeoJson(text);
+      setGeoJson(JSON.stringify(geometry, null, 2));
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : "Import impossible.");
+    }
+  }
+  return (
+    <>
+      <p className={shared.notice}>
+        Mode observation : aucune demande ni aucun trajet bloqué hors
+        couverture. Les alertes sont visibles ici, sans notification automatique
+        au conducteur.
+      </p>
+      <div className={shared.toolbar}>
+        {(["zones", "assignments", "events"] as const).map((value) => (
+          <button
+            key={value}
+            className={
+              tab === value ? shared.primaryButton : shared.secondaryButton
+            }
+            onClick={() => {
+              setTab(value);
+              setPage(1);
+              setFormOpen(false);
+              setFailure("");
+            }}
+          >
+            {value === "zones"
+              ? "Zones"
+              : value === "assignments"
+                ? "Attributions"
+                : "Alertes hors zone"}
+          </button>
+        ))}
+        <button
+          className={shared.secondaryButton}
+          disabled={query.isFetching}
+          onClick={() => query.refetch()}
+        >
+          Actualiser
+        </button>
+        {tab === "zones" && canWrite && (
+          <button
+            className={shared.primaryButton}
+            onClick={() => openForm(null)}
+          >
+            Nouvelle zone
+          </button>
+        )}
+      </div>
+      {message && (
+        <p role="status" className={shared.successText}>
+          {message}
+        </p>
+      )}
+      {failure && (
+        <p role="alert" className={shared.errorText}>
+          {failure}
+        </p>
+      )}
+      {formOpen && canWrite && (
+        <section className={shared.section}>
+          <h2>{editing ? "Modifier la zone" : "Nouvelle zone"}</h2>
+          <form className={shared.form} onSubmit={submit}>
+            <div className={shared.fieldGrid}>
+              <label className={shared.filterField}>
+                Nom
+                <input
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+              <label className={shared.filterField}>
+                Priorité en cas de chevauchement
+                <input
+                  type="number"
+                  required
+                  min={-1000}
+                  max={1000}
+                  value={priority}
+                  onChange={(e) => setPriority(Number(e.target.value))}
+                />
+              </label>
+            </div>
+            <label className={shared.filterField}>
+              Description
+              <input
+                maxLength={1000}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={active}
+                onChange={(e) => setActive(e.target.checked)}
+              />{" "}
+              Zone active
+            </label>
+            <label className={shared.filterField}>
+              Importer un GeoJSON
+              <input
+                type="file"
+                accept=".json,.geojson,application/json,application/geo+json"
+                onChange={(e) => void importFile(e.target.files?.[0])}
+              />
+            </label>
+            <label className={shared.filterField}>
+              Contours GeoJSON
+              <textarea
+                rows={9}
+                required
+                maxLength={250000}
+                value={geoJson}
+                onChange={(e) => setGeoJson(e.target.value)}
+              />
+            </label>
+            <p className={shared.mutedText}>
+              Polygon ou MultiPolygon en longitude/latitude. Les intersections
+              sont validées par le serveur. Désactiver conserve la zone et son
+              historique.
+            </p>
+            <div className={shared.toolbar}>
+              <button
+                className={shared.primaryButton}
+                disabled={saving}
+                type="submit"
+              >
+                {saving ? "Enregistrement…" : "Enregistrer"}
+              </button>
+              <button
+                className={shared.secondaryButton}
+                disabled={saving}
+                type="button"
+                onClick={() => setFormOpen(false)}
+              >
+                Annuler
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+      {tab === "zones" && preview && (
+        <section className={shared.section}>
+          <h2>Aperçu des contours {formOpen ? "saisis" : "de cette page"}</h2>
+          <p className={shared.mutedText}>
+            Schéma géographique sans fond de carte. Nord en haut ; les trous
+            sont préservés.
+          </p>
+          <svg
+            viewBox="0 0 800 320"
+            role="img"
+            aria-label="Contours des zones"
+            className={local.geometryPreview}
+          >
+            {preview.paths.map((path, index) => (
+              <path
+                key={index}
+                d={path}
+                fillRule="evenodd"
+                fill="currentColor"
+                fillOpacity={0.15}
+                stroke="currentColor"
+                strokeWidth={2}
+              />
+            ))}
+          </svg>
+          <small>
+            Longitude {preview.bounds.west.toFixed(5)} à{" "}
+            {preview.bounds.east.toFixed(5)} · Latitude{" "}
+            {preview.bounds.south.toFixed(5)} à{" "}
+            {preview.bounds.north.toFixed(5)}
+          </small>
+        </section>
+      )}
+      <section className={shared.section}>
+        {query.isFetching && <p role="status">Chargement…</p>}
+        {query.error ? (
+          <p role="alert" className={shared.errorText}>
+            {getApiErrorMessage(
+              query.error,
+              "Chargement impossible. Réessayez.",
+            )}
+          </p>
+        ) : (
+          data && (
+            <>
+              {data.items.length === 0 ? (
+                <p className={shared.emptyState}>
+                  {tab === "zones"
+                    ? "Aucune zone configurée. Importez vos limites réelles ; aucune commune fictive n’est utilisée."
+                    : tab === "events"
+                      ? "Aucune alerte enregistrée. Cela ne prouve pas une couverture GPS continue."
+                      : "Aucune attribution disponible pour le moment."}
+                </p>
+              ) : (
+                <div className={shared.tableWrapper}>
+                  <table className={shared.table}>
+                    <thead>
+                      <tr>
+                        {(tab === "zones"
+                          ? ["Zone", "Statut", "Priorité", "Version", "Action"]
+                          : tab === "assignments"
+                            ? ["Objet", "Départ", "Arrivée", "Calculé le"]
+                            : ["Trajet", "Événement", "Observation", "Révision"]
+                        ).map((title) => (
+                          <th key={title}>{title}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tab === "zones" &&
+                        zones.currentData?.items.map((z) => (
+                          <tr key={z.id}>
+                            <td>
+                              <strong>{z.name}</strong>
+                              <p>{z.description}</p>
+                            </td>
+                            <td>{z.active ? "Active" : "Inactive"}</td>
+                            <td>{z.priority}</td>
+                            <td>{z.version}</td>
+                            <td>
+                              {canWrite ? (
+                                <button
+                                  className={shared.secondaryButton}
+                                  onClick={() => openForm(z)}
+                                >
+                                  Modifier
+                                </button>
+                              ) : (
+                                "Lecture seule"
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      {tab === "assignments" &&
+                        assignments.currentData?.items.map((a) => (
+                          <tr key={a.id}>
+                            <td>
+                              {a.tripId ? "Trajet" : "Demande"}{" "}
+                              {a.tripId ?? a.requestId}
+                            </td>
+                            <td>{a.departureZone ?? "Hors couverture"}</td>
+                            <td>{a.arrivalZone ?? "Hors couverture"}</td>
+                            <td>
+                              {new Date(a.checkedAt).toLocaleString("fr-FR")}
+                            </td>
+                          </tr>
+                        ))}
+                      {tab === "events" &&
+                        events.currentData?.items.map((e) => (
+                          <tr key={e.id}>
+                            <td>
+                              <Link
+                                className={shared.textLink}
+                                href={
+                                  "/trips?fiche=" + encodeURIComponent(e.tripId)
+                                }
+                              >
+                                {e.tripId}
+                              </Link>
+                            </td>
+                            <td>
+                              {e.kind === "outside"
+                                ? "Sortie de couverture confirmée"
+                                : "Retour en couverture confirmé"}
+                            </td>
+                            <td>
+                              {new Date(e.observedAt).toLocaleString("fr-FR")}
+                            </td>
+                            <td>{e.revision}</td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <Pager page={page} total={data.total} setPage={setPage} />
+            </>
+          )
+        )}
+      </section>
+    </>
   );
+}
 
-  // KPIs globaux
-  const activeCount = KINSHASA_ZONES.filter((z) => z.active).length;
-  const pendingCount = KINSHASA_ZONES.filter((z) => !z.active).length;
-  const totalTripsAnalysed = trips.length;
+function ZoneSettings({ status }: { status: ZoneStatus }) {
+  const { data: profile } = useGetCurrentUserProfileQuery();
+  const [update, { isLoading }] = useUpdateZoneSettingsMutation();
+  const [confirming, setConfirming] = useState(false);
+  const [failure, setFailure] = useState("");
+  async function toggle() {
+    if (isLoading || confirming || status.version === null) return;
+    setConfirming(true);
+    setFailure("");
+    try {
+      if (!(await confirmAction({
+        title: status.enabled ? "Désactiver la surveillance" : "Activer la surveillance",
+        message: status.enabled
+          ? "Les nouvelles observations seront suspendues. Les zones et leur historique seront conservés."
+          : "Les attributions et les alertes hors zone reprendront en arrière-plan.",
+        confirmLabel: status.enabled ? "Désactiver" : "Activer",
+      }))) return;
+      await update({ enabled: !status.enabled, version: status.version }).unwrap();
+    } catch (error) {
+      setFailure(getApiErrorMessage(error, "Modification impossible. Actualisez puis réessayez."));
+    } finally {
+      setConfirming(false);
+    }
+  }
+  return (
+    <section className={shared.section}>
+      <h2>{status.enabled ? "Surveillance activée" : "Surveillance désactivée"}</h2>
+      <p className={shared.mutedText}>
+        {status.enabled
+          ? "Les attributions et les alertes sont actualisées en arrière-plan."
+          : "Les zones restent configurables. Les attributions et alertes affichées sont historiques et ne sont plus actualisées."}
+      </p>
+      {isSuperAdminRole(profile?.user?.role) && (
+        <button className={shared.secondaryButton}
+          disabled={isLoading || confirming || status.version === null}
+          onClick={() => void toggle()}>
+          {status.enabled ? "Désactiver la surveillance" : "Activer la surveillance"}
+        </button>
+      )}
+      {failure && <p role="alert" className={shared.errorText}>{failure}</p>}
+    </section>
+  );
+}
 
+export default function ZonesPage() {
+  const status = useGetZonesStatusQuery(undefined, { pollingInterval: 15000 });
   return (
     <div className={shared.page}>
-      {/* ------------------------------------------------------------------ */}
-      {/* En-tête                                                             */}
-      {/* ------------------------------------------------------------------ */}
       <h1 className={local.m0FlexCenterGap10}>
-        <MapPin size={28} aria-hidden="true" className={local.primary} />
+        <MapPin size={28} className={local.primary} />
         Zones géographiques
       </h1>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* Section KPIs                                                         */}
-      {/* ------------------------------------------------------------------ */}
-      <section className={shared.section} aria-labelledby="kpi-title">
-        <div className={shared.sectionHeader}>
-          <h2 id="kpi-title" className={local.m0}>
-            Vue d'ensemble
-          </h2>
-          {isFetching && (
-            <p className={shared.mutedText} aria-live="polite">
-              Analyse des trajets en cours…
-            </p>
-          )}
-        </div>
-
-        <div className={shared.grid}>
-          {/* KPI 1 — Zones actives */}
-          <article className={shared.card} aria-label={`${activeCount} zones actives`}>
-            <span className={local.flexCenterGap8Muted}>
-              <CheckCircle size={16} aria-hidden="true" className={local.success} />
-              Zones actives
-            </span>
-            <strong className={local.text2Success}>
-              {activeCount}
-            </strong>
-            <small className={shared.mutedText}>
-              Couverture opérationnelle en service
-            </small>
-          </article>
-
-          {/* KPI 2 — Zones en préparation */}
-          <article className={shared.card} aria-label={`${pendingCount} zones en préparation`}>
-            <span className={local.flexCenterGap8Muted}>
-              <XCircle size={16} aria-hidden="true" className={local.warning} />
-              Zones en préparation
-            </span>
-            <strong className={local.text2Warning}>
-              {pendingCount}
-            </strong>
-            <small className={shared.mutedText}>
-              Couverture non encore activée
-            </small>
-          </article>
-
-          {/* KPI 3 — Trajets analysés */}
-          <article className={shared.card} aria-label={`${totalTripsAnalysed} trajets analysés`}>
-            <span className={local.flexCenterGap8Muted}>
-              <TrendingUp size={16} aria-hidden="true" className={local.primary} />
-              Trajets analysés
-            </span>
-            <strong className={local.text2Primary}>
-              {isFetching ? "…" : totalTripsAnalysed}
-            </strong>
-            <small className={shared.mutedText}>
-              Données issues des 500 derniers trajets
-            </small>
-          </article>
-        </div>
-      </section>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* Carte OpenStreetMap                                                  */}
-      {/* ------------------------------------------------------------------ */}
-      <section className={shared.section} aria-labelledby="map-title">
-        <div className={shared.sectionHeader}>
-          <h2 id="map-title" className={local.m0}>
-            Carte de Kinshasa
-          </h2>
-          <span
-            className={`${shared.badge} ${shared.badgeSuccess}`}
-            aria-label="Source OpenStreetMap"
+      <p className={shared.mutedText}>
+        Limites opérationnelles, attribution des trajets et alertes hors
+        couverture.
+      </p>
+      {status.isLoading ? (
+        <p role="status">Vérification du module…</p>
+      ) : status.error ? (
+        <section className={shared.section}>
+          <p role="alert" className={shared.errorText}>
+            {getApiErrorMessage(
+              status.error,
+              "API des zones indisponible. Vérifiez le déploiement du backend.",
+            )}
+          </p>
+          <button
+            className={shared.secondaryButton}
+            onClick={() => status.refetch()}
           >
-            <Activity size={12} aria-hidden="true" />
-            OpenStreetMap
-          </span>
-        </div>
-
-        {/* Iframe OpenStreetMap centrée sur Kinshasa */}
-        <div
-          className={local.radius18OverflowHiddenBorder1SolidVarColorBorderH320Backgrou}
-        >
-          <iframe
-            title="Carte de Kinshasa — zones opérationnelles Zwanga"
-            src="https://www.openstreetmap.org/export/embed.html?bbox=15.20,-4.55,15.45,-4.25&layer=mapnik"
-            className={local.w100PctH100PctBorder0Block}
-            loading="lazy"
-            allowFullScreen
-          />
-        </div>
-
-        <p className={`${shared.mutedText} ${local.text82M0}`}>
-          © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" className={local.primary}>OpenStreetMap</a> contributeurs — Les limites de zones affichées sont indicatives.
-        </p>
-      </section>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* Tableau des zones                                                    */}
-      {/* ------------------------------------------------------------------ */}
-      <section className={shared.section} aria-labelledby="zones-table-title">
-        <div className={shared.sectionHeader}>
-          <div>
-            <h2 id="zones-table-title" className={local.m0}>
-              Détail des zones
-            </h2>
-            <p className={`${shared.mutedText} ${local.m400Text88}`}>
-              {KINSHASA_ZONES.length} zones répertoriées · détection par mots-clés dans les trajets
-            </p>
-          </div>
-        </div>
-
-        <div className={shared.tableWrapper}>
-          <table className={shared.table}>
-            <thead>
-              <tr>
-                <th>Zone</th>
-                <th>Description</th>
-                <th>Statut</th>
-                <th>Trajets détectés</th>
-                <th>Activité</th>
-              </tr>
-            </thead>
-            <tbody>
-              {zoneStats.map((zone) => {
-                // Calcul d'un indicateur d'activité relatif au max
-                const maxTrips = Math.max(...zoneStats.map((z) => z.tripCount), 1);
-                const activityPct = Math.round((zone.tripCount / maxTrips) * 100);
-
-                return (
-                  <tr key={zone.id}>
-                    {/* Colonne Zone */}
-                    <td>
-                      <span className={local.flexCenterGap8}>
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            display: "inline-block",
-                            width: 12,
-                            height: 12,
-                            borderRadius: "50%",
-                            background: zone.color,
-                            flexShrink: 0,
-                          }}
-                        />
-                        <strong>{zone.name}</strong>
-                      </span>
-                    </td>
-
-                    {/* Colonne Description */}
-                    <td>
-                      <span className={`${shared.mutedText} ${local.text88}`}>
-                        {zone.description}
-                      </span>
-                    </td>
-
-                    {/* Colonne Statut */}
-                    <td>
-                      {zone.active ? (
-                        <span className={`${shared.badge} ${shared.badgeSuccess}`}>
-                          <CheckCircle size={11} aria-hidden="true" />
-                          Active
-                        </span>
-                      ) : (
-                        <span className={`${shared.badge} ${shared.badgeWarning}`}>
-                          <XCircle size={11} aria-hidden="true" />
-                          En préparation
-                        </span>
-                      )}
-                    </td>
-
-                    {/* Colonne Trajets détectés */}
-                    <td>
-                      {isFetching ? (
-                        <span className={shared.mutedText}>…</span>
-                      ) : (
-                        <strong style={{ color: zone.tripCount > 0 ? "var(--color-text)" : "var(--color-text-muted)" }}>
-                          {zone.tripCount}
-                        </strong>
-                      )}
-                    </td>
-
-                    {/* Colonne Activité — barre de progression indicative */}
-                    <td>
-                      <div
-                        title={`${activityPct}% de l'activité max`}
-                        aria-label={`Activité : ${activityPct}%`}
-                        className={local.flexCenterGap8MinWidth120}
-                      >
-                        <div
-                          aria-hidden="true"
-                          className={local.flex1H6Radius999BackgroundRgba255255255007OverflowHidden}
-                        >
-                          <div
-                            style={{
-                              height: "100%",
-                              width: `${activityPct}%`,
-                              background: zone.active ? zone.color : "var(--color-text-muted)",
-                              borderRadius: 999,
-                              transition: "width 0.4s ease",
-                            }}
-                          />
-                        </div>
-                        <span className={`${shared.mutedText} ${local.text78MinWidth34TextRight}`}>
-                          {activityPct}%
-                        </span>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* ------------------------------------------------------------------ */}
-      {/* Note explicative — géofencing                                        */}
-      {/* ------------------------------------------------------------------ */}
-      <section className={shared.section} aria-labelledby="help-title">
-        <h2 id="help-title" className={local.m0Text1}>
-          À propos de la détection des zones
-        </h2>
-
-        <p className={`${shared.mutedText} ${local.m0Lh165}`}>
-          La colonne <strong className={local.text}>Trajets détectés</strong> est calculée
-          côté client par recherche de mots-clés dans les champs{" "}
-          <em>departureLocation</em> et <em>arrivalLocation</em> des 500 derniers trajets. Cette méthode
-          est approximative : un trajet peut traverser plusieurs zones ou employer un libellé différent
-          du nom de commune.
-        </p>
-
-        <div
-          className={local.mt4P1214Radius14Border1SolidRgba25520871025BackgroundRgba255}
-          role="note"
-        >
-          <Activity size={16} aria-hidden="true" className={local.shrink0Mt2} />
-          <span>
-            <strong>Géofencing précis :</strong> pour une couverture géographique exacte (polygones de
-            zones, attribution automatique des trajets, alertes hors-zone), une configuration backend
-            est nécessaire — typiquement une table <code>zones</code> avec des géométries PostGIS et
-            une API <code>/admin/zones</code> dédiée.
-          </span>
-        </div>
-      </section>
+            Réessayer
+          </button>
+        </section>
+      ) : !status.data?.ready ? (
+        <section className={shared.section}>
+          <h2>Géofencing non activé</h2>
+          <p>
+            Appliquer les migrations OperationalZones et ZoneRuntimeSettings sur le backend.
+          </p>
+          <button
+            className={shared.secondaryButton}
+            onClick={() => status.refetch()}
+          >
+            Vérifier à nouveau
+          </button>
+        </section>
+      ) : (
+        <>
+          <ZoneSettings status={status.data} />
+          <ZoneWorkspace />
+        </>
+      )}
     </div>
   );
 }

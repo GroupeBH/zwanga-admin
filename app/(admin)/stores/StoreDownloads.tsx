@@ -47,6 +47,9 @@ export function StoreDownloads({
         période choisie. Les filtres plateforme, pays et version restent
         appliqués.
       </p>
+      {filters.country && filters.version && filters.platform !== 'apple' && <p className={shared.helpText}>
+        Pour Google Play, les rapports importés séparent pays et code de version. Choisissez l’un de ces deux filtres pour consulter les installations ; leur croisement ne fournit pas de chiffres.
+      </p>}
       {result.error && (
         <p role="alert" className={shared.errorText}>
           {getApiErrorMessage(

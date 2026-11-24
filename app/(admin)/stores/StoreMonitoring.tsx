@@ -14,6 +14,7 @@ import {
 import {
   useGetStoreAlertsQuery,
   useGetStoreDashboardQuery,
+  useGetStoreDiagnosticsQuery,
   useGetStoreDownloadsQuery,
   useGetStoreIntegrationsQuery,
   useGetStoreJobsQuery,
@@ -40,6 +41,8 @@ import {
 } from "@/lib/features/stores/storeMonitoring";
 import { dateLabel, stateLabel } from "@/lib/features/mobileOperations/mobilePresentation";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
+import { integrationAccessState, sourceHealth } from '@/lib/features/stores/storeAvailability';
+import { storeIssueMessage } from '@/lib/features/stores/storeWorkspace';
 import {
   ColumnChart,
   formatCount,
@@ -57,6 +60,7 @@ import { SkeletonCards } from "@/app/components/ui/Skeleton";
 import styles from "./monitoring.module.css";
 
 const INTEGRATION_LABEL: Record<string, string> = {
+  partial: 'Accès partiels',
   connected: "Connecté",
   error: "Erreur de connexion",
   unchecked: "À vérifier",
@@ -71,7 +75,7 @@ const JOB_SERIES = [
 ];
 const SEVERITY: MonitorTone[] = ["critical", "warning", "neutral", "good"];
 const worst = (tones: MonitorTone[]) =>
-  SEVERITY.find((t) => t !== "neutral" && tones.includes(t)) ?? "good";
+  SEVERITY.find((t) => tones.includes(t)) ?? "neutral";
 
 const toNumber = (value: string | null | undefined) =>
   value == null || value === "" || !Number.isFinite(Number(value)) ? null : Number(value);
@@ -189,11 +193,12 @@ export function StoreMonitoring({
   }, []);
 
   // Pendant un changement de filtres, l'ancien rendu reste visible mais atténué.
+  const diagnostics = useGetStoreDiagnosticsQuery(undefined, STORE_DOWNLOAD_REFRESH);
   const board = dashboard.currentData ?? dashboard.data;
   const boardStale = !dashboard.currentData && !!dashboard.data;
   const store = downloads.currentData ?? downloads.data;
   const storeStale = !downloads.currentData && !!downloads.data;
-  const fetching = [dashboard, downloads, jobs, alerts, integrations].some(
+  const fetching = [dashboard, downloads, jobs, alerts, integrations, diagnostics].some(
     (q) => q.isFetching,
   );
   const platforms = status.platforms.filter(
@@ -215,9 +220,13 @@ export function StoreMonitoring({
     fresh: freshness(f.completedAt, f.state, now),
   }));
   const overall = worst([
+    ...(diagnostics.error || dashboard.error || downloads.error ? ['warning' as MonitorTone] : []),
+    ...(!diagnostics.currentData ? ['neutral' as MonitorTone] : diagnostics.currentData.platforms
+      .filter(p => !filters.platform || p.platform === filters.platform)
+      .flatMap(p => p.sources.map(s => s.state === 'ready' ? 'good' as MonitorTone : s.state === 'unchecked' ? 'neutral' as MonitorTone : 'warning' as MonitorTone))),
     ...(integrations.data ?? [])
       .filter((i) => !filters.platform || i.platform === filters.platform)
-      .map((i) => integrationTone(i.state)),
+      .map((i) => integrationAccessState(i) === 'partial' ? 'warning' : integrationTone(i.state)),
     ...freshRows.map((f) => f.fresh.tone),
     ...activeAlerts.map((a) => severityTone(a.severity)),
   ]);
@@ -243,6 +252,7 @@ export function StoreMonitoring({
   const journal = [...(days.length ? days : [...cohorts.keys()])].reverse();
   const columnPeaks = downloadSeries.map((m) => m.stats?.peak.value ?? null);
   const refresh = () => {
+    void diagnostics.refetch();
     void dashboard.refetch();
     void downloads.refetch();
     if (can("store.sync.read")) void jobs.refetch();
@@ -265,10 +275,10 @@ export function StoreMonitoring({
         <div className={styles.headerMeta}>
           <StatusBadge tone={overall}>
             {overall === "good"
-              ? "Tout fonctionne"
+              ? "Accès vérifiés"
               : overall === "warning"
                 ? "Points d’attention"
-                : "Incident en cours"}
+                : overall === 'neutral' ? 'Vérification nécessaire' : "Incident en cours"}
           </StatusBadge>
           <span className={`${styles.live} ${fetching ? styles.liveBusy : ""}`}>
             {fetching
@@ -296,6 +306,8 @@ export function StoreMonitoring({
       <div className={styles.healthGrid}>
         {platforms.map((p) => {
           const integration = integrations.data?.find((i) => i.platform === p.platform);
+          const sources = diagnostics.currentData?.platforms.find(i => i.platform === p.platform)?.sources;
+          const health = sources ? sourceHealth(sources) : null;
           const caps = Object.values(integration?.capabilities ?? {});
           const tasks = freshRows.filter((f) => f.platform === p.platform);
           return (
@@ -306,13 +318,13 @@ export function StoreMonitoring({
             >
               <div className={styles.platformHead}>
                 <span className={styles.platformName}>{PLATFORM_LABEL[p.platform]}</span>
-                {integration ? (
-                  <StatusBadge tone={integrationTone(integration.state)}>
-                    {INTEGRATION_LABEL[integration.state] ?? integration.state}
+                {health ? <StatusBadge tone={health.tone}>{health.label}</StatusBadge> : integration ? (
+                  <StatusBadge tone={integrationAccessState(integration) === 'partial' ? 'warning' : integrationTone(integration.state)}>
+                    {INTEGRATION_LABEL[integrationAccessState(integration)] ?? integration.state}
                   </StatusBadge>
                 ) : (
-                  <StatusBadge tone={p.configured ? "good" : "warning"}>
-                    {p.configured ? "Configuré" : "Configuration incomplète"}
+                  <StatusBadge tone={p.configured ? "neutral" : "warning"}>
+                    {p.configured ? "Accès non vérifié" : "Configuration incomplète"}
                   </StatusBadge>
                 )}
               </div>
@@ -341,9 +353,9 @@ export function StoreMonitoring({
                   </dd>
                 </div>
                 <div>
-                  <dt>Capacités disponibles</dt>
+                  <dt>Sources vérifiées</dt>
                   <dd>
-                    {caps.length
+                    {sources ? `${sources.filter(s => s.state === 'ready').length} / ${sources.length}` : caps.length
                       ? `${caps.filter((c) => c.available).length} / ${caps.length}`
                       : "—"}
                   </dd>
@@ -360,7 +372,7 @@ export function StoreMonitoring({
               )}
               {(integration?.errorCode || p.missingVariables.length > 0) && (
                 <p className={styles.note} role="alert">
-                  {integration?.errorCode && <>Diagnostic : <code>{integration.errorCode}</code>. </>}
+                  {integration?.errorCode && <>{storeIssueMessage(integration.errorCode)} </>}
                   {p.missingVariables.length > 0 &&
                     `Variables manquantes : ${p.missingVariables.join(", ")}.`}
                 </p>

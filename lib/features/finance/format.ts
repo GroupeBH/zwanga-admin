@@ -62,6 +62,11 @@ const labels: Record<string, string> = {
   transfer_out: "Transfert envoyé",
   transfer_in: "Transfert reçu",
   admin_adjustment: "Ajustement admin",
+  withdrawal: "Retrait",
+  withdrawal_refund: "Retrait remboursé",
+  cash_commission: "Commission sur trajet cash",
+  cash_commission_refund: "Commission cash remboursée",
+  asset_credit_repayment: "Remboursement crédit matériel",
 };
 
 export const financeLabel = (value?: string | null) =>

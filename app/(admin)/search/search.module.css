@@ -1,0 +1,76 @@
+/* Recherche globale : champ unique, résultats regroupés par type. */
+
+.header { display: flex; flex-direction: column; gap: 12px; }
+.title { display: flex; align-items: center; gap: 10px; margin: 0; }
+.form {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 760px;
+}
+.formIcon { position: absolute; left: 14px; color: var(--color-text-muted); pointer-events: none; }
+.form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 14px 10px 42px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 12px;
+  background: var(--color-field);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.95rem;
+}
+.form input:focus-visible { outline: none; border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(255, 122, 0, 0.16); }
+.hint { margin: 0; max-width: 760px; font-size: 0.84rem; line-height: 1.5; color: var(--color-text-muted); }
+.status { margin: 0; font-size: 0.92rem; font-weight: 600; }
+
+.results { display: flex; flex-direction: column; gap: 16px; }
+.h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1.05rem; }
+.count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-panel-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.list li + li { border-top: 1px solid var(--color-border); }
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 56px;
+  padding: 10px 8px;
+  border-radius: 10px;
+  color: var(--color-text);
+  text-decoration: none;
+}
+.row:hover { background: var(--color-hover); }
+.row:focus-visible { outline: 2px solid var(--color-focus, var(--color-primary)); outline-offset: -2px; }
+.rowMain { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rowMain strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowMain span { font-size: 0.84rem; color: var(--color-text-muted); }
+.rowSide { flex: none; font-size: 0.82rem; color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
+code.rowSide { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.more { margin: 0; font-size: 0.82rem; color: var(--color-text-muted); }
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .form { flex-wrap: wrap; }
+  .form button { width: 100%; }
+  .formIcon { top: 14px; }
+  .rowSide { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+}

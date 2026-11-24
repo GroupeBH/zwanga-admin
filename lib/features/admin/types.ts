@@ -194,6 +194,15 @@ export type UserRole = "driver" | "passenger" | "admin" | "super_admin" | "marke
 export type UserStatus = "active" | "inactive" | "suspended" | "pending_kyc";
 export type KycStatus = "pending" | "approved" | "rejected";
 
+/** Activité déclarée par le conducteur, sans valeur de certification ni effet sur le dispatch. */
+export type DriverCategory = "private" | "transport" | "intercity";
+
+export const DRIVER_CATEGORY_LABEL: Record<DriverCategory, string> = {
+  intercity: "Transport interurbain",
+  private: "Particulier",
+  transport: "Transport rémunéré",
+};
+
 // User entity from Nest
 export interface User {
   id: string;
@@ -211,6 +220,8 @@ export interface User {
   passwordChangeRequired?: boolean;
   isActive: boolean;
   isDriver: boolean;
+  /** null : ancien compte, activité non déclarée. */
+  driverCategory?: DriverCategory | null;
   driverOnboardingRequestedAt?: string | null;
   driverActivatedAt?: string | null;
   hasApprovedKyc?: boolean;

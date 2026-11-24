@@ -61,7 +61,7 @@ export default function CompaniesPage() {
     if (company.status !== "PROSPECT" || approving) return;
     const accepted = await confirmAction({
       title: "Valider cette entreprise ?",
-      message: "« " + company.displayName + " » et ses catégories demandées deviendront actives. Les modules Flotte et Affiliation ne sont pas encore disponibles dans le portail.",
+      message: "« " + company.displayName + " » et ses catégories demandées deviendront actives. Une flotte pourra enregistrer ses véhicules dans le portail, que Zwanga contrôle dans « Contrôle des flottes ». Le module Affiliation n’est pas encore disponible.",
       confirmLabel: "Valider l’espace",
     });
     if (!accepted) return;

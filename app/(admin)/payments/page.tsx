@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Ban,
   CheckCircle2,
@@ -78,7 +78,9 @@ export default function PaymentsPage() {
   const [status, setStatus] = useUrlState<PaymentStatus | "all">("statut", "all");
   const [purpose, setPurpose] = useUrlState<PaymentPurpose | "all">("objet", "all");
   const [searchDraft, setSearchDraft] = useState("");
-  const [search, setSearch] = useState("");
+  /* `?q=` : ouverture depuis la recherche globale sur une référence de paiement. */
+  const [search, setSearch] = useUrlState<string>("q", "");
+  useEffect(() => setSearchDraft(search), [search]);
   const [selected, setSelected] = useState<AdminPaymentTransaction | null>(null);
   const paymentActionLock = useRef(false);
 

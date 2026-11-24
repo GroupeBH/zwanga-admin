@@ -403,6 +403,11 @@ export default function TokensPage() {
                 <option value="transfer_out">Transferts sortants</option>
                 <option value="transfer_in">Transferts entrants</option>
                 <option value="admin_adjustment">Ajustements admin</option>
+                <option value="withdrawal">Retraits</option>
+                <option value="withdrawal_refund">Retraits remboursés</option>
+                <option value="cash_commission">Commissions trajets cash</option>
+                <option value="cash_commission_refund">Commissions cash remboursées</option>
+                <option value="asset_credit_repayment">Remboursements crédit matériel</option>
               </select>
             </div>
             <button type="submit" className={styles.button}>

@@ -11,13 +11,7 @@ import { useGetStoreStatusQuery } from "@/lib/features/stores/storesApi";
 import { beginNavigation } from "@/app/components/navigation/NavigationLoader";
 
 import styles from "./CommandPalette.module.css";
-import { marketerGroups, navGroups, withStoreNavigation } from "./navigation";
-
-const normalize = (value: string) =>
-  value
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "");
+import { marketerGroups, navGroups, withStoreNavigation, matchesAdminPage } from "./navigation";
 
 /* Ctrl/Cmd+K ou « / » ouvre une recherche de page: avec une trentaine
    d'ecrans, le menu seul oblige a defiler. */
@@ -36,16 +30,9 @@ export const CommandPalette = () => {
   const listRef = useRef<HTMLUListElement>(null);
 
   const results = useMemo(() => {
-    const needle = normalize(query.trim());
     return groups.flatMap((group) =>
       group.items
-        .filter(
-          (item) =>
-            !needle ||
-            normalize(`${item.label} ${group.label} ${item.keywords ?? ""}`).includes(
-              needle
-            )
-        )
+        .filter(item => matchesAdminPage(query, item, group.label))
         .map((item) => ({ item, group: group.label }))
     );
   }, [groups, query]);
@@ -110,6 +97,7 @@ export const CommandPalette = () => {
   };
 
   let lastGroup = "";
+  const activeResultId = results[cursor] ? `admin-page-${cursor}` : undefined;
 
   return (
     <div
@@ -136,6 +124,7 @@ export const CommandPalette = () => {
             role="combobox"
             aria-expanded="true"
             aria-controls="palette-list"
+            aria-activedescendant={activeResultId}
             autoComplete="off"
           />
           <span className={styles.kbd}>Échap</span>
@@ -152,6 +141,7 @@ export const CommandPalette = () => {
                 <li key={item.href} role="presentation">
                   {header ? <div className={styles.group}>{header}</div> : null}
                   <button
+                    id={`admin-page-${index}`}
                     type="button"
                     role="option"
                     aria-selected={index === cursor}
