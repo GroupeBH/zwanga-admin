@@ -43,6 +43,7 @@ import { dateLabel, stateLabel } from "@/lib/features/mobileOperations/mobilePre
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
 import { integrationAccessState, sourceHealth } from '@/lib/features/stores/storeAvailability';
 import { storeIssueMessage } from '@/lib/features/stores/storeWorkspace';
+import { ALERT_SEVERITY_LABEL } from "@/lib/features/stores/storeLabels";
 import {
   ColumnChart,
   formatCount,
@@ -374,7 +375,7 @@ export function StoreMonitoring({
                 <p className={styles.note} role="alert">
                   {integration?.errorCode && <>{storeIssueMessage(integration.errorCode)} </>}
                   {p.missingVariables.length > 0 &&
-                    `Variables manquantes : ${p.missingVariables.join(", ")}.`}
+                    `Réglages serveur manquants : ${p.missingVariables.join(", ")}.`}
                 </p>
               )}
             </article>
@@ -440,7 +441,7 @@ export function StoreMonitoring({
         {can("store.sync.read") && jobs.data && (
           <Kpi
             icon={<Activity size={15} aria-hidden />}
-            label="Synchronisations réussies"
+            label="Imports réussis"
             value={percent(jobSummary.successRate)}
             aside={<Meter value={jobSummary.successRate} tone={rateTone(jobSummary.successRate, 95, 80)} />}
             foot={`${jobSummary.counts.critical} échecs · ${jobSummary.counts.warning} à vérifier sur les ${jobSummary.total} dernières`}
@@ -534,7 +535,7 @@ export function StoreMonitoring({
       <div className={styles.panels}>
         {can("store.sync.read") && (
           <Panel
-            title="Activité des synchronisations"
+            title="Activité des imports"
             sub={`14 derniers jours · ${jobSummary.total} dernières exécutions chargées`}
             action={
               <button className={styles.linkButton} onClick={() => openTab("syncs")}>
@@ -544,14 +545,14 @@ export function StoreMonitoring({
           >
             {jobs.error ? (
               <p role="alert" className={styles.empty}>
-                {getApiErrorMessage(jobs.error, "Historique des synchronisations indisponible.")}
+                {getApiErrorMessage(jobs.error, "Historique des imports indisponible.")}
               </p>
             ) : (
               <>
                 <ColumnChart
                   points={jobDays.map((d) => ({ date: d.date, values: d.counts }))}
                   series={JOB_SERIES}
-                  label="Synchronisations par jour et par résultat"
+                  label="Imports par jour et par résultat"
                   unavailableLabel="Exécutions non chargées pour ce jour"
                 />
                 <SegmentedBar
@@ -657,7 +658,7 @@ export function StoreMonitoring({
                         <td><Dot platform={f.platform} /></td>
                         <td>
                           {TASK_LABEL[f.task] ?? f.task}
-                          <small>{stateLabel(f.state)}{f.errorCode ? ` · ${f.errorCode}` : ""}</small>
+                          <small>{stateLabel(f.state)}{f.errorCode ? ` · ${storeIssueMessage(f.errorCode)}` : ""}</small>
                         </td>
                         <td><StatusBadge tone={f.fresh.tone}>{f.fresh.label}</StatusBadge></td>
                         <td className={styles.nowrap}>
@@ -693,8 +694,8 @@ export function StoreMonitoring({
                     <span className={styles.cellKey}>
                       <Dot platform={a.platform} />· {TASK_LABEL[a.task] ?? a.task}
                     </span>
-                    <code>{a.code}</code>
-                    <StatusBadge tone={severityTone(a.severity)}>{a.severity}</StatusBadge>
+                    <span>{storeIssueMessage(a.code)}</span>
+                    <StatusBadge tone={severityTone(a.severity)}>{ALERT_SEVERITY_LABEL[a.severity] ?? a.severity}</StatusBadge>
                   </li>
                 ))}
               </ul>
@@ -724,7 +725,7 @@ export function StoreMonitoring({
                         </td>
                         <td><StatusBadge tone={jobTone(j.state)}>{stateLabel(j.state)}</StatusBadge></td>
                         <td className={styles.num}>{j.attempts}</td>
-                        <td>{j.errorCode ? <code>{j.errorCode}</code> : <span className={styles.dash}>—</span>}</td>
+                        <td>{j.errorCode ? storeIssueMessage(j.errorCode) : <span className={styles.dash}>—</span>}</td>
                       </tr>
                     ))}
                   </tbody>

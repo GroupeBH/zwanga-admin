@@ -1,1103 +1,494 @@
 "use client";
+
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { Download, Layers, LayoutDashboard, MessageSquare, RefreshCw, Settings, Smartphone } from "lucide-react";
+
 import { createRequestIntent } from "@/lib/features/mobileOperations/mobilePresentation";
 import {
+  useGetStoreDiagnosticsQuery,
   useGetStoreStatusQuery,
-  useGetStoreDashboardQuery,
-  useGetStoreRecordsQuery,
-  useGetStoreMetricsQuery,
-  useGetStoreMetricCatalogQuery,
-  useGetStoreJobsQuery,
-  useGetStoreAlertsQuery,
   useSyncStoreMutation,
-  useRetryStoreSyncMutation,
-  useRequestAppleAnalyticsMutation,
-  useExportStoreReportMutation,
   type StorePlatform,
   type StoreTask,
 } from "@/lib/features/stores/storesApi";
-import { getApiErrorMessage } from "@/lib/utils/apiErrors";
-import { downloadBlob } from "@/lib/utils/downloadBlob";
-import { StoreReview } from "./StoreReview";
-import { StoreConfiguration, StoreResources } from "./StoreSettings";
-import { StoreTrend } from "./StoreTrend";
-import { StoreDownloads } from "./StoreDownloads";
+import { lastSuccessfulImport } from "@/lib/features/stores/storeAvailability";
+import { relativeTime, STORE_PLATFORM_LABEL } from "@/lib/features/stores/storeMonitoring";
+import { SYNC_TASK } from "@/lib/features/stores/storeLabels";
 import { STORE_DOWNLOAD_REFRESH } from "@/lib/features/stores/storePresentation";
-import { StoreVersion, StoreVersionComparison } from "./StoreVersions";
-import { StoreMonitoring } from "./StoreMonitoring";
-import { StoreAvailability } from "./StoreAvailability";
-import { StatusBadge } from "./StoreCharts";
-import {
-  jobTone,
-  label,
-  REPORT_TOPIC_LABEL,
-  REVIEW_STATUS_LABEL,
-  STORE_PLATFORM_LABEL,
-  STORE_TASK_LABEL,
-} from "@/lib/features/stores/storeMonitoring";
-import { stateLabel } from "@/lib/features/mobileOperations/mobilePresentation";
-import shared from "../styles/page.module.css";
-
-import { confirmAction } from "@/app/components/ui/Feedback";
-
+import { readStoreWorkspace, storeWorkspaceQuery, validStoreRange } from "@/lib/features/stores/storeWorkspace";
+import { getApiErrorMessage, getApiErrorStatus } from "@/lib/utils/apiErrors";
+import { notify } from "@/app/components/ui/Feedback";
 import { SkeletonCards } from "@/app/components/ui/Skeleton";
-import { validStoreRange, readStoreWorkspace, storeWorkspaceQuery, storeIssueMessage } from '@/lib/features/stores/storeWorkspace';
 
-const tabs = [
-  ["monitoring", "Supervision", "store.analytics.read"],
-  ["overview", "Vue d’ensemble", "store.analytics.read"],
-  ["metrics", "Statistiques", "store.analytics.read"],
-  ["reviews", "Avis", "store.reviews.read"],
-  ["versions", "Versions", "store.versions.read"],
-  ["builds", "Builds / TestFlight", "store.versions.read"],
-  ["vitals", "Performances", "store.vitals.read"],
-  ["alerts", "Alertes", "store.alerts.read"],
-  ["syncs", "Synchronisations", "store.sync.read"],
-  ["configuration", "Configuration", "store.integrations.manage"],
-  ["access", "Permissions", "store.access.manage"],
-  ["audit", "Audit", "store.audit.read"],
+import shared from "../styles/page.module.css";
+import styles from "./stores.module.css";
+import { StoreAvailability } from "./StoreAvailability";
+import { StoreMonitoring } from "./StoreMonitoring";
+import { StoreIndicators, StoreMetricHistory } from "./StoreIndicators";
+import { StoreReviewList } from "./StoreReviews";
+import { StoreRecordList } from "./StoreVersions";
+import { StoreSyncs } from "./StoreSyncs";
+import { StoreAccess, StoreAlerts, StoreAudit, StoreConfiguration } from "./StoreSettings";
+import { StoreExport } from "./StoreExport";
+
+const TABS: Record<string, { label: string; permission: string; hint: string }> = {
+  monitoring: { label: "Synthèse", permission: "store.analytics.read", hint: "Les chiffres clés de la période et l’état des imports." },
+  overview: { label: "Indicateurs", permission: "store.analytics.read", hint: "Un indicateur à la fois, jour par jour, et la comparaison de deux versions." },
+  metrics: { label: "Historique détaillé", permission: "store.analytics.read", hint: "Toutes les valeurs importées, ligne par ligne." },
+  reviews: { label: "Avis", permission: "store.reviews.read", hint: "Lire les avis et y répondre après validation." },
+  versions: { label: "Versions publiées", permission: "store.versions.read", hint: "Ce qui est en ligne ou en test sur chaque store." },
+  builds: { label: "Builds de test (iOS)", permission: "store.versions.read", hint: "Builds envoyés à Apple et groupes TestFlight." },
+  vitals: { label: "Plantages et lenteurs", permission: "store.vitals.read", hint: "Problèmes de stabilité signalés par les stores." },
+  syncs: { label: "Imports", permission: "store.sync.read", hint: "Récupérer les dernières données des stores et suivre les imports." },
+  alerts: { label: "Alertes", permission: "store.alerts.read", hint: "Problèmes en cours et règles qui préviennent l’équipe." },
+  configuration: { label: "Connexions aux stores", permission: "store.integrations.manage", hint: "Accès de Zwanga à Google Play et App Store Connect." },
+  access: { label: "Accès de l’équipe", permission: "store.access.manage", hint: "Qui peut voir ou faire quoi dans cet espace." },
+  audit: { label: "Journal des actions", permission: "store.audit.read", hint: "Toutes les modifications faites dans cet espace." },
+};
+const SECTIONS = [
+  { name: "Tableau de bord", icon: LayoutDashboard, tabs: ["monitoring", "overview", "metrics"] },
+  { name: "Avis clients", icon: MessageSquare, tabs: ["reviews"] },
+  { name: "Versions et stabilité", icon: Layers, tabs: ["versions", "builds", "vitals"] },
+  { name: "Imports et alertes", icon: RefreshCw, tabs: ["syncs", "alerts"] },
+  { name: "Réglages", icon: Settings, tabs: ["configuration", "access", "audit"] },
 ] as const;
-/* 12 onglets a plat etaient difficiles a parcourir: 5 rubriques, puis des
-   sous-onglets quand une rubrique en contient plusieurs. */
-const tabGroups = [
-  ["Supervision", ["monitoring", "overview", "metrics"]],
-  ["Avis", ["reviews"]],
-  ["Versions & qualité", ["versions", "builds", "vitals"]],
-  ["Synchronisations & alertes", ["syncs", "alerts"]],
-  ["Administration", ["configuration", "access", "audit"]],
-] as const;
-const date = (offset = 0) =>
-  new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10);
+/** Chaque onglet n'affiche que les filtres qu'il utilise réellement. */
+const FILTERS: Record<string, { period?: string; platform?: boolean; details?: boolean }> = {
+  monitoring: { period: "Période", platform: true, details: true },
+  overview: { period: "Période", platform: true, details: true },
+  metrics: { period: "Période", platform: true, details: true },
+  reviews: { period: "Avis publiés", platform: true, details: true },
+  versions: { platform: true },
+  vitals: { platform: true },
+  syncs: { period: "Période à importer", platform: true },
+};
+const AVAILABILITY_TASK: Record<string, StoreTask | undefined> = {
+  reviews: "reviews",
+  versions: "catalog",
+  builds: "catalog",
+  vitals: "vitals",
+};
+const PRESETS = [7, 30, 90];
+const day = (offset = 0) => new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10);
+
 export default function StoresPage() {
-  const status = useGetStoreStatusQuery(undefined, {
-    refetchOnMountOrArgChange: true,
-  });
+  const status = useGetStoreStatusQuery(undefined, { refetchOnMountOrArgChange: true });
   const intent = useRef(createRequestIntent());
-  const [tab, setTab] = useState("monitoring"),
-    [platform, setPlatform] = useState<StorePlatform | "">(""),
-    [from, setFrom] = useState(date(29)),
-    [to, setTo] = useState(date()),
-    [page, setPage] = useState(1);
-  const [metric, setMetric] = useState(""),
-    [rating, setRating] = useState(""),
-    [search, setSearch] = useState(""),
-    [response, setResponse] = useState(""),
-    [reviewStatus, setReviewStatus] = useState(""),
-    [country, setCountry] = useState(""),
-    [version, setVersion] = useState("");
-  const [message, setMessage] = useState(""),
-    [topic, setTopic] = useState("global");
   const [hydrated, setHydrated] = useState(false);
-  const [actionError, setActionError] = useState('');
+  const [tab, setTab] = useState("monitoring");
+  const [platform, setPlatform] = useState<StorePlatform | "">("");
+  const [from, setFrom] = useState(day(29));
+  const [to, setTo] = useState(day());
+  const [page, setPage] = useState(1);
+  const [country, setCountry] = useState("");
+  const [version, setVersion] = useState("");
+  const [rating, setRating] = useState("");
+  const [search, setSearch] = useState("");
+  const [response, setResponse] = useState("");
+  const [reviewStatus, setReviewStatus] = useState("");
+  const [metric, setMetric] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [sync, syncState] = useSyncStoreMutation();
+  const [bulk, setBulk] = useState<StorePlatform | null>(null);
+  const diagnostics = useGetStoreDiagnosticsQuery(undefined, { ...STORE_DOWNLOAD_REFRESH, skip: !status.data?.enabled });
+
+  const permissions = status.data?.permissions ?? [];
+  const enabled = !!status.data?.enabled;
+  const can = (permission: string) => permissions.includes(permission);
+  const available = Object.keys(TABS).filter((id) => can(TABS[id].permission));
+  const current = available.includes(tab) ? tab : available[0];
   const rangeValid = validStoreRange(from, to);
-  const permissions = status.data?.permissions ?? [],
-    enabled = !!status.data?.enabled,
-    can = (permission: string) => permissions.includes(permission);
-  const available = tabs.filter((t) => can(t[2])),
-    current = available.find((t) => t[0] === tab)?.[0] ?? available[0]?.[0];
-  const reportTopics = [
-    ["global", "store.analytics.read"],
-    ["google", "store.analytics.read"],
-    ["apple", "store.analytics.read"],
-    ["acquisition", "store.analytics.read"],
-    ["conversion", "store.analytics.read"],
-    ["reviews", "store.reviews.read"],
-    ["stability", "store.vitals.read"],
-    ["versions", "store.versions.read"],
-  ]
-    .filter(([, permission]) => can(permission))
-    .map(([value]) => value);
-  const activeTopic = reportTopics.includes(topic) ? topic : reportTopics[0];
+  const filters = FILTERS[current ?? ""] ?? {};
+  const importing = syncState.isLoading || bulk !== null;
+  const lastImport = lastSuccessfulImport(diagnostics.currentData?.platforms.flatMap((item) => item.sources) ?? []);
+
   useEffect(() => {
     const restore = () => {
-      const value = readStoreWorkspace(window.location.search, date(29), date());
+      const value = readStoreWorkspace(window.location.search, day(29), day());
       setTab(value.tab); setPlatform(value.platform); setFrom(value.from); setTo(value.to); setPage(value.page);
       setCountry(value.country); setVersion(value.version); setRating(value.rating); setSearch(value.search);
       setResponse(value.response); setReviewStatus(value.reviewStatus); setMetric(value.metric); setHydrated(true);
     };
     restore();
-    window.addEventListener('popstate', restore);
-    return () => window.removeEventListener('popstate', restore);
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
   }, []);
+  const state = { tab, platform, from, to, page, country, version, rating, search, response, reviewStatus, metric };
   useEffect(() => {
     if (!hydrated) return;
-    const query = storeWorkspaceQuery({ tab, platform, from, to, page, country, version, rating, search, response, reviewStatus, metric });
-    if (window.location.search !== `?${query}`) window.history.replaceState(null, '', `/stores?${query}`);
+    const query = storeWorkspaceQuery(state);
+    if (window.location.search !== `?${query}`) window.history.replaceState(null, "", `/stores?${query}`);
   }, [hydrated, tab, platform, from, to, page, country, version, rating, search, response, reviewStatus, metric]);
-  const changeTab = (value: string) => {
+
+  const openTab = (value: string) => {
     setTab(value);
     setPage(1);
-    const query = storeWorkspaceQuery({ tab: value, platform, from, to, page: 1, country, version, rating, search, response, reviewStatus, metric });
-    if (window.location.search !== `?${query}`) window.history.pushState(null, '', `/stores?${query}`);
+    const query = storeWorkspaceQuery({ ...state, tab: value, page: 1 });
+    if (window.location.search !== `?${query}`) window.history.pushState(null, "", `/stores?${query}`);
   };
-  const params = {
-    from,
-    to,
-    platform: platform || undefined,
-    country: country || undefined,
-    version: version || undefined,
+  /** Tout changement de filtre ramène à la première page. */
+  const filter = <T,>(setter: (value: T) => void) => (value: T) => {
+    setter(value);
+    setPage(1);
   };
-  const dashboard = useGetStoreDashboardQuery(params, {
-    ...STORE_DOWNLOAD_REFRESH,
-    skip: !enabled || !hydrated || !rangeValid || current !== "overview",
-  });
-  const kind =
-    current === "reviews"
-      ? "review"
-      : current === "versions"
-        ? "release"
-        : current === "builds"
-          ? "build"
-          : "performance";
-  const records = useGetStoreRecordsQuery(
-    {
-      platform: platform || undefined,
-      kind,
-      page,
-      limit: 25,
-      rating: rating ? Number(rating) : undefined,
-      search: search || undefined,
-      country: country || undefined,
-      version: version || undefined,
-      responded: response || undefined,
-      status: reviewStatus || undefined,
-      ...(current === "reviews" ? { from, to } : {}),
-    },
-    {
-      skip:
-        !enabled ||
-        !hydrated || !rangeValid ||
-        !["reviews", "versions", "builds", "vitals"].includes(current ?? ""),
-    },
-  );
-  const metrics = useGetStoreMetricsQuery(
-    { ...params, page, limit: 100, metric: metric || undefined },
-    { ...STORE_DOWNLOAD_REFRESH, skip: !enabled || !hydrated || !rangeValid || current !== "metrics" },
-  );
-  const catalog = useGetStoreMetricCatalogQuery(undefined, {
-    skip: !enabled || !can("store.analytics.read"),
-  });
-  const jobs = useGetStoreJobsQuery(
-    { page, limit: 25, platform: platform || undefined },
-    {
-      skip: !enabled || current !== "syncs",
-      pollingInterval: current === "syncs" ? 15000 : 0,
-      skipPollingIfUnfocused: true,
-    },
-  );
-  const alerts = useGetStoreAlertsQuery(undefined, {
-    skip: !enabled || current !== "alerts",
-  });
-  const [sync, syncState] = useSyncStoreMutation(),
-    [retry, retryState] = useRetryStoreSyncMutation(),
-    [requestApple, appleState] = useRequestAppleAnalyticsMutation(),
-    [exportReport, exportState] = useExportStoreReportMutation();
-  const run = async (operation: () => Promise<unknown>, success: string) => {
-    setActionError(''); setMessage('');
+  const setPeriod = (start: string, end: string) => {
+    setFrom(start);
+    setTo(end);
+    setPage(1);
+  };
+  const resetFilters = () => {
+    setPlatform(""); setPeriod(day(29), day()); setCountry(""); setVersion(""); setSearch("");
+    setRating(""); setResponse(""); setReviewStatus(""); setMetric("");
+  };
+  const filtered = !!platform || from !== day(29) || to !== day() || !!country || !!version;
+
+  const start = async (provider: StorePlatform, task: StoreTask) => {
+    if (!rangeValid) {
+      notify("Choisissez d’abord une période valide (93 jours au plus, sans date future).", "error");
+      return;
+    }
+    const key = JSON.stringify({ provider, task, from, to });
     try {
-      await operation();
-      setMessage(success);
+      await sync({ platform: provider, task, from, to, requestId: intent.current.id(key) }).unwrap();
+      intent.current.complete(key);
+      notify("Import demandé. Son avancement s’affiche dans l’onglet Imports.", "success");
     } catch (error) {
-      setActionError(
-        getApiErrorMessage(
-          error,
-          "Action non confirmée. Consultez le détail avant de recommencer.",
-        ),
-      );
+      notify(getApiErrorMessage(error, "Import non confirmé. Consultez l’onglet Imports avant de recommencer."), "error");
     }
   };
-  const start = (provider: StorePlatform, task: StoreTask) =>
-    void run(async () => {
-      if (!rangeValid) throw new Error('Choisissez une période valide de 93 jours maximum.');
-      const key = JSON.stringify({ provider, task, from, to });
-      await sync({
-        platform: provider,
-        task,
-        from,
-        to,
-        requestId: intent.current.id(key),
-      }).unwrap();
-      intent.current.complete(key);
-    }, "Synchronisation mise en attente. Consultez son historique.");
-  const exportData = (format: "csv" | "xls" | "pdf") =>
-    void run(async () => {
-      const blob = await exportReport({
-        topic: activeTopic,
-        format,
-        from,
-        to,
-        platform: platform || undefined,
-      }).unwrap();
-      downloadBlob(blob, `zwanga-stores-${activeTopic}-${to}.${format}`);
-    }, "Rapport exporté.");
-  const error =
-    current === "overview"
-      ? dashboard.error
-      : current === "metrics"
-        ? metrics.error
-        : current === "syncs"
-          ? jobs.error
-          : current === "alerts"
-            ? alerts.error
-            : ["reviews", "versions", "builds", "vitals"].includes(
-                  current ?? "",
-                )
-              ? records.error
-              : undefined;
-  const pagination = (total: number, limit: number) => (
-    <div className={shared.pagination}>
-      <span>
-        {total} résultats · Page {page}
-      </span>
-      <div className={shared.toolbar}>
-        <button
-          className={shared.secondaryButton}
-          disabled={page === 1}
-          onClick={() => setPage(page - 1)}
-        >
-          Précédent
-        </button>
-        <button
-          className={shared.secondaryButton}
-          disabled={page * limit >= total}
-          onClick={() => setPage(page + 1)}
-        >
-          Suivant
-        </button>
-      </div>
-    </div>
-  );
+  /** Lance les imports d'un store l'un après l'autre, avec un seul message de résultat. */
+  const startAll = async (provider: StorePlatform, tasks: StoreTask[]) => {
+    if (!rangeValid) {
+      notify("Choisissez d’abord une période valide (93 jours au plus, sans date future).", "error");
+      return;
+    }
+    setBulk(provider);
+    let done = 0;
+    const refused: string[] = [];
+    try {
+      for (const [index, task] of tasks.entries()) {
+        const key = JSON.stringify({ provider, task, from, to });
+        try {
+          await sync({ platform: provider, task, from, to, requestId: intent.current.id(key) }).unwrap();
+          intent.current.complete(key);
+          done += 1;
+        } catch (error) {
+          if (getApiErrorStatus(error) === 429) {
+            // Le serveur accepte 5 demandes par minute : inutile d'insister.
+            const rest = tasks.slice(index).map((item) => SYNC_TASK[item]?.label ?? item).join(", ");
+            refused.push(`${rest} : trop de demandes d’affilée, réessayez dans une minute`);
+            break;
+          }
+          refused.push(`${SYNC_TASK[task]?.label ?? task} : ${getApiErrorMessage(error, "demande non confirmée")}`);
+        }
+      }
+    } finally {
+      setBulk(null);
+    }
+    const name = STORE_PLATFORM_LABEL[provider];
+    const plural = done > 1 ? "s" : "";
+    if (!refused.length) notify(`${done} imports demandés pour ${name}. Leur avancement s’affiche dans l’historique ci-dessous.`, "success");
+    else if (done) notify(`${done} import${plural} demandé${plural} pour ${name}. Non lancé : ${refused.join(" · ")}`, "info");
+    else notify(`Aucun import lancé pour ${name}. ${refused.join(" · ")}`, "error");
+  };
+
   if (status.isLoading)
     return (
       <div className={shared.page} aria-busy="true">
-        <span className="sr-only" role="status">Chargement des autorisations Store…</span>
+        <span className="sr-only" role="status">Chargement des autorisations…</span>
         <SkeletonCards count={4} />
         <SkeletonCards count={2} height={260} />
       </div>
     );
   if (status.error)
     return (
-      <section className={shared.section}>
+      <div className={shared.page}>
         <h1>Stores & Distribution</h1>
-        <p role="alert">
-          {getApiErrorMessage(
-            status.error,
-            "Accès Store indisponible ou non autorisé.",
-          )}
-        </p>
-        <button
-          onClick={() => status.refetch()}
-          className={shared.secondaryButton}
-        >
-          Réessayer
-        </button>
-      </section>
+        <div role="alert" className={styles.alert}>
+          {getApiErrorMessage(status.error, "Espace Stores indisponible ou non autorisé pour ce compte.")}
+          <button type="button" onClick={() => void status.refetch()} className={shared.secondaryButton}>Réessayer</button>
+        </div>
+      </div>
     );
+
+  const section = SECTIONS.find((item) => (item.tabs as readonly string[]).includes(current ?? ""));
+  const sectionTabs = section ? section.tabs.filter((id) => available.includes(id)) : [];
+
   return (
     <div className={shared.page}>
-      <header>
-        <h1>Stores & Distribution</h1>
-        <p>
-          Données officielles importées, suivi des avis et qualité mobile.
-          Aucune publication de version automatique.
-        </p>
-        {permissions.some((p) => p.startsWith("mobile.")) && (
-          <Link href="/mobile-operations" className={shared.secondaryButton}>
-            Supervision mobile
-          </Link>
-        )}
-      </header>
-    {enabled && !status.data?.scheduled && <section className={shared.section} role="status"><strong>Synchronisation automatique arrêtée</strong><p className={shared.mutedText}>Les données affichées proviennent du dernier import. Vous pouvez lancer une synchronisation manuelle ; la planification automatique doit être activée sur le serveur.</p>{can("store.sync.read") && <button type="button" className={shared.secondaryButton} onClick={() => changeTab('syncs')}>Voir les synchronisations</button>}</section>}
-      {!enabled ? (
-        <section className={shared.section}>
-          <h2>Module désactivé</h2>
-          <p>
-            Après les migrations locales, configurez STORE_MANAGEMENT_ENABLED et
-            les accès serveur. Les clés ne sont jamais saisies dans le
-            navigateur.
+      <header className={styles.header}>
+        <div>
+          <h1>Stores & Distribution</h1>
+          <p className={shared.mutedText}>
+            Téléchargements, avis et versions de Zwanga sur Google Play et l’App Store. Les chiffres viennent des stores
+            eux-mêmes ; rien n’est publié sur les stores depuis cet écran.
           </p>
+        </div>
+        <div className={styles.headerActions}>
+          {enabled && can("store.reports.export") ? (
+            <button type="button" className={shared.secondaryButton} onClick={() => setExporting(true)}>
+              <Download size={16} aria-hidden="true" />
+              Exporter un rapport
+            </button>
+          ) : null}
+          <Link href="/app-updates" className={shared.secondaryButton}>Annoncer une mise à jour</Link>
+          {permissions.some((p) => p.startsWith("mobile.")) ? (
+            <Link href="/mobile-operations" className={shared.secondaryButton}>
+              <Smartphone size={16} aria-hidden="true" />
+              Supervision mobile
+            </Link>
+          ) : null}
+        </div>
+      </header>
+
+      {!enabled ? (
+        <section className={styles.warning} role="status">
+          <div>
+            <strong>Module Stores désactivé sur le serveur</strong>
+            <p className={styles.muted}>
+              L’équipe technique doit activer STORE_MANAGEMENT_ENABLED et configurer les accès aux stores sur le backend.
+              Aucune clé n’est saisie dans le navigateur.
+            </p>
+          </div>
         </section>
+      ) : !current ? (
+        <p role="status" className={styles.info}>Votre compte n’a accès à aucune rubrique Stores. Demandez les autorisations à un administrateur.</p>
       ) : (
         <>
-          {(() => {
-            const groups = tabGroups
-              .map(([name, ids]) => ({
-                name,
-                items: available.filter((t) =>
-                  (ids as readonly string[]).includes(t[0]),
-                ),
-              }))
-              .filter((g) => g.items.length > 0);
-            const activeGroup =
-              groups.find((g) => g.items.some((t) => t[0] === current)) ??
-              groups[0];
-            return (
-              <>
-                <nav className={shared.toolbar} aria-label="Rubriques Store">
-                  {groups.map((g) => (
-                    <button
-                      key={g.name}
-                      className={
-                        g === activeGroup
-                          ? shared.primaryButton
-                          : shared.secondaryButton
-                      }
-                      aria-current={g === activeGroup ? "page" : undefined}
-                      onClick={() => changeTab(g.items[0][0])}
-                    >
-                      {g.name}
-                    </button>
-                  ))}
-                </nav>
-                {activeGroup && activeGroup.items.length > 1 && (
-                  <nav
-                    className={shared.subTabs}
-                    aria-label={`Sections ${activeGroup.name}`}
-                  >
-                    {activeGroup.items.map(([id, label]) => (
-                      <button
-                        key={id}
-                        className={current === id ? shared.subTabActive : shared.subTab}
-                        aria-current={current === id ? "page" : undefined}
-                        onClick={() => changeTab(id)}
-                      >
+          {!status.data?.scheduled ? (
+            <div className={styles.warning} role="status">
+              <span style={{ flex: "1 1 320px" }}>
+                <strong>Les données des stores n’arrivent pas toutes seules.</strong> Les imports automatiques sont arrêtés sur le
+                serveur : rien ne change tant qu’un membre de l’équipe ne lance pas un import.{" "}
+                {lastImport ? `Dernier import réussi ${relativeTime(lastImport)}.` : diagnostics.currentData ? "Aucun import n’a encore réussi." : ""}
+                <small className={styles.cellSub}>
+                  Pour les rendre automatiques, l’équipe technique doit activer STORE_SYNC_ENABLED sur le serveur, une fois les
+                  connexions vérifiées.
+                </small>
+              </span>
+              {can("store.sync.read") && current !== "syncs" ? (
+                <button type="button" className={shared.secondaryButton} onClick={() => openTab("syncs")}>
+                  {can("store.sync.execute") ? "Importer maintenant" : "Voir les imports"}
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          <nav className={styles.sections} aria-label="Rubriques Stores">
+            {SECTIONS.map((item) => {
+              const first = item.tabs.find((id) => available.includes(id));
+              if (!first) return null;
+              const Icon = item.icon;
+              return (
+                <button key={item.name} type="button" aria-current={item === section ? "page" : undefined} onClick={() => openTab(first)}>
+                  <Icon size={16} aria-hidden="true" />
+                  {item.name}
+                </button>
+              );
+            })}
+          </nav>
+
+          {sectionTabs.length > 1 ? (
+            <nav className={styles.chips} aria-label={`Sections ${section?.name ?? ""}`}>
+              {sectionTabs.map((id) => (
+                <button key={id} type="button" className={styles.chip} aria-current={id === current ? "page" : undefined} onClick={() => openTab(id)}>
+                  {TABS[id].label}
+                </button>
+              ))}
+            </nav>
+          ) : null}
+          <p className={styles.muted}>{TABS[current].hint}</p>
+
+          {filters.period || filters.platform ? (
+            <div className={styles.filters} role="group" aria-label="Filtres">
+              {filters.platform ? (
+                <div className={styles.filterGroup}>
+                  <span>Store</span>
+                  <div className={styles.chips}>
+                    {([["", "Tous"], ["google", "Google Play"], ["apple", "App Store"]] as const).map(([value, label]) => (
+                      <button key={value} type="button" className={styles.chip} aria-pressed={platform === value} onClick={() => filter(setPlatform)(value)}>
                         {label}
                       </button>
                     ))}
-                  </nav>
-                )}
-              </>
-            );
-          })()}
-          <section className={shared.section}>
-            <div className={shared.toolbar}>
-              <label className={shared.filterField}>
-                Plateforme
-                <select
-                  value={platform}
-                  onChange={(e) => {
-                    setPlatform(e.target.value as StorePlatform | "");
-                    setPage(1);
-                  }}
-                >
-                  <option value="">Toutes</option>
-                  <option value="google">Google Play</option>
-                  <option value="apple">Apple</option>
-                </select>
-              </label>
-              <label className={shared.filterField}>
-                Du
-                <input
-                  type="date"
-                  value={from}
-                  max={to}
-                  onChange={(e) => {
-                    setFrom(e.target.value);
-                    setPage(1);
-                  }}
-                />
-              </label>
-              <label className={shared.filterField}>
-                Au
-                <input
-                  type="date"
-                  value={to}
-                  min={from}
-                  max={date()}
-                  onChange={(e) => {
-                    setTo(e.target.value);
-                    setPage(1);
-                  }}
-                />
-              </label>
-              {[1, 7, 30, 90].map((days) => (
-                <button
-                  key={days}
-                  className={shared.secondaryButton}
-                  onClick={() => {
-                    setFrom(date(days - 1));
-                    setTo(date());
-                    setPage(1);
-                  }}
-                >
-                  {days === 1 ? "Aujourd’hui" : `${days} jours`}
-                </button>
-              ))}
-              <button
-                className={shared.secondaryButton}
-                onClick={() => {
-                  setFrom(date(1));
-                  setTo(date(1));
-                  setPage(1);
-                }}
-              >
-                Hier
-              </button>
-              {["monitoring", "overview", "metrics", "reviews"].includes(
-                current ?? "",
-              ) && (
+                  </div>
+                </div>
+              ) : null}
+              {filters.period ? (
                 <>
-                  <label className={shared.filterField}>
-                    Pays / territoire
-                    <input
-                      value={country}
-                      maxLength={32}
-                      placeholder="Code fourni par le store"
-                      onChange={(e) => {
-                        setCountry(e.target.value);
-                        setPage(1);
-                      }}
-                    />
+                  <div className={styles.filterGroup}>
+                    <span>{filters.period}</span>
+                    <div className={styles.chips}>
+                      {PRESETS.map((days) => (
+                        <button key={days} type="button" className={styles.chip} aria-pressed={from === day(days - 1) && to === day()} onClick={() => setPeriod(day(days - 1), day())}>
+                          {days} derniers jours
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <label>
+                    <span>Du</span>
+                    <input type="date" value={from} max={to} onChange={(event) => filter(setFrom)(event.target.value)} />
                   </label>
-                  <label className={shared.filterField}>
-                    Version
-                    <input
-                      value={version}
-                      maxLength={100}
-                      onChange={(e) => {
-                        setVersion(e.target.value);
-                        setPage(1);
-                      }}
-                    />
+                  <label>
+                    <span>Au</span>
+                    <input type="date" value={to} min={from} max={day()} onChange={(event) => filter(setTo)(event.target.value)} />
                   </label>
                 </>
-              )}
+              ) : null}
+              {filters.details ? (
+                <details className={styles.more} open={!!country || !!version}>
+                  <summary>Filtrer par pays ou par version{country || version ? ` (${[country, version && `v${version}`].filter(Boolean).join(", ")})` : ""}</summary>
+                  <div className={styles.moreFields}>
+                    <label>
+                      <span>Pays</span>
+                      <input value={country} maxLength={32} placeholder="Ex. CD, FR" onChange={(event) => filter(setCountry)(event.target.value.toUpperCase())} />
+                    </label>
+                    <label>
+                      <span>Version de l’app</span>
+                      <input value={version} maxLength={100} placeholder="Ex. 1.5.0" onChange={(event) => filter(setVersion)(event.target.value)} />
+                    </label>
+                    <p className={styles.muted}>Chaque store ne fournit pas toujours ce découpage : un chiffre absent n’est pas un zéro.</p>
+                  </div>
+                </details>
+              ) : null}
+              {filtered ? (
+                <button type="button" className={styles.linkButton} onClick={resetFilters}>Réinitialiser les filtres</button>
+              ) : null}
             </div>
-            <button type="button" className={shared.secondaryButton} onClick={() => { setPlatform(''); setFrom(date(29)); setTo(date()); setCountry(''); setVersion(''); setSearch(''); setRating(''); setResponse(''); setReviewStatus(''); setMetric(''); setPage(1); }}>Réinitialiser les filtres</button>
-            <p>
-              Les jours absents sont indisponibles, pas nuls. Les filtres
-              pays/version dépendent des dimensions exposées par chaque source.
-            </p>
-          </section>
-          {message && (
-            <p role="status" className={shared.helpText}>
-              {message}
-              <button
-                onClick={() => setMessage("")}
-                aria-label="Fermer le message"
-              >
-                ×
-              </button>
-            </p>
-          )}
-          {actionError && <p role="alert" className={shared.errorText}>{actionError}</p>}
-          {!rangeValid && <p role="alert" className={shared.errorText}>Choisissez deux dates valides, dans le bon ordre, sur 93 jours maximum et sans date future.</p>}
-          {!current && <p role="status">Votre compte n’a accès à aucune rubrique Stores. Demandez les autorisations nécessaires à un administrateur.</p>}
-          {error && (
-            <p role="alert" className={shared.errorText}>
-              {getApiErrorMessage(
-                error,
-                "Données temporairement indisponibles.",
-              )}
-              <button type="button" className={shared.secondaryButton} onClick={() => {
-                if (current === 'overview') void dashboard.refetch();
-                else if (current === 'metrics') void metrics.refetch();
-                else if (current === 'syncs') void jobs.refetch();
-                else if (current === 'alerts') void alerts.refetch();
-                else if (['reviews', 'versions', 'builds', 'vitals'].includes(current ?? '')) void records.refetch();
-              }}>Réessayer</button>
-            </p>
-          )}
-          {(dashboard.isFetching ||
-            records.isFetching ||
-            metrics.isFetching ||
-            jobs.isFetching) && <p role="status">Actualisation des données…</p>}
-          {hydrated && status.data && ['monitoring', 'overview', 'metrics', 'reviews', 'versions', 'builds', 'vitals'].includes(current ?? '') && <StoreAvailability
-            status={status.data} platform={platform || undefined}
-            task={current === 'reviews' ? 'reviews' : ['versions', 'builds'].includes(current ?? '') ? 'catalog' : current === 'vitals' ? 'vitals' : undefined}
-            openTab={changeTab} start={start} importing={syncState.isLoading} validRange={rangeValid}
-          />}
-          {current === 'builds' && <p className={shared.helpText}>Les builds et TestFlight concernent Apple. Pour Google Play, consultez Versions et les pistes de diffusion.</p>}
-          {hydrated && rangeValid && current === "monitoring" && status.data && (
-            <StoreMonitoring
-              filters={params}
+          ) : null}
+          {filters.period && !rangeValid ? (
+            <p role="alert" className={styles.alert}>Choisissez deux dates dans le bon ordre, sur 93 jours au plus et sans date future.</p>
+          ) : null}
+
+          {hydrated && status.data && (current in AVAILABILITY_TASK || ["monitoring", "overview", "metrics"].includes(current)) ? (
+            <StoreAvailability
               status={status.data}
-              openTab={changeTab}
+              platform={current === "builds" ? "apple" : platform || undefined}
+              task={AVAILABILITY_TASK[current]}
+              openTab={openTab}
+              start={(provider, task) => void start(provider, task)}
+              importing={importing}
+              validRange={rangeValid}
             />
-          )}
-          {hydrated && rangeValid && ["overview", "metrics"].includes(current ?? "") &&
-            can("store.analytics.read") && (
-              <StoreDownloads
-                filters={params}
-                selectDay={(value) => {
-                  setFrom(value);
-                  setTo(value);
-                  setPage(1);
-                }}
-              />
-            )}
-          {current === "overview" && dashboard.currentData && (
-            <>
-              <section className={shared.section}>
-                <h2>Acquisition et stabilité</h2>
-                <label>
-                  Indicateur
-                  <select
-                    value={
-                      metric ||
-                      (platform === "google"
-                        ? "google.device_installs"
-                        : "apple.first_time_downloads")
-                    }
-                    onChange={(e) => setMetric(e.target.value)}
-                  >
-                    <option value="">Choisir un indicateur</option>
-                    {catalog.data?.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <StoreTrend
-                  from={from}
-                  to={to}
-                  points={dashboard.currentData.series.filter(
-                    (s) =>
-                      s.metric ===
-                      (metric ||
-                        (platform === "google"
-                          ? "google.device_installs"
-                          : "apple.first_time_downloads")),
-                  )}
-                />
-                <p>
-                  {
-                    catalog.data?.find(
-                      (m) =>
-                        m.id ===
-                        (metric ||
-                          (platform === "google"
-                            ? "google.device_installs"
-                            : "apple.first_time_downloads")),
-                    )?.description
-                  }
-                </p>
-                <div className={shared.tableWrapper}>
-                  <table className={shared.table}>
-                    <thead>
-                      <tr>
-                        <th>Plateforme</th>
-                        <th>Avis importés sur la période</th>
-                        <th>Sans réponse</th>
-                        <th>Moyenne de cet échantillon</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {dashboard.currentData.reviewStats.map((r) => (
-                        <tr key={r.platform}>
-                          <td>{label(STORE_PLATFORM_LABEL, r.platform)}</td>
-                          <td>{r.reviews}</td>
-                          <td>{r.unanswered}</td>
-                          <td>
-                            {Number(r.sampleAverageRating).toFixed(2)} / 5
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <p>
-                  Cette moyenne n’est pas la note globale de la fiche Store.
-                </p>
-              </section>
-              <section className={shared.section}>
-                <h2>Parcours des inscrits Zwanga</h2>
-                <div className={shared.toolbar}>
-                  <p>
-                    KYC approuvés / soumis :{" "}
-                    {dashboard.currentData.conversion.kycApprovalPercent?.toFixed(
-                      1,
-                    ) ?? "Indisponible"}{" "}
-                    %
-                  </p>
-                  <p>
-                    Premier trajet des inscrits :{" "}
-                    {dashboard.currentData.conversion.firstTripPercent?.toFixed(
-                      1,
-                    ) ?? "Indisponible"}{" "}
-                    %
-                  </p>
-                  <p>
-                    Trajets terminés sur la période :{" "}
-                    {dashboard.currentData.business.completedTrips}
-                  </p>
-                </div>
-                <p>
-                  Comptes dont le dernier login est dans la période :{" "}
-                  {
-                    dashboard.currentData.business
-                      .accountsWithLatestLoginInPeriod
-                  }{" "}
-                  (indicateur de substitution, pas un DAU).
-                </p>
-                <p>
-                  Dernier appareil déclaré des inscrits :{" "}
-                  {dashboard.currentData.business.platforms
-                    .map((p) => `${p.platform} : ${p.registrations}`)
-                    .join(" · ") || "Indisponible"}
-                  . Ce n’est pas la plateforme d’inscription.
-                </p>
-                <p>
-                  Cohorte d’inscription UTC ; résultats KYC et premier trajet à
-                  leur état actuel. Aucun rapprochement individuel avec les
-                  téléchargements.
-                </p>
-                <div className={shared.tableWrapper}>
-                  <table className={shared.table}>
-                    <thead>
-                      <tr>
-                        <th>Date</th>
-                        <th>Inscrits</th>
-                        <th>Conducteurs</th>
-                        <th>Passagers</th>
-                        <th>KYC soumis</th>
-                        <th>KYC approuvés</th>
-                        <th>Premier trajet terminé</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {dashboard.currentData.cohorts.map((c) => (
-                        <tr key={c.date}>
-                          <td>{c.date}</td>
-                          <td>{c.registrations}</td>
-                          <td>{c.drivers}</td>
-                          <td>{c.passengers}</td>
-                          <td>{c.kycSubmitted}</td>
-                          <td>{c.kycApproved}</td>
-                          <td>{c.firstTripCompleted}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-              <section className={shared.section}>
-                <h2>Fraîcheur et méthodologie</h2>
-                {dashboard.currentData.freshness.map((f) => (
-                  <p key={f.platform + f.task}>
-                    {label(STORE_PLATFORM_LABEL, f.platform)} ·{" "}
-                    {label(STORE_TASK_LABEL, f.task)} : {stateLabel(f.state)} ·{" "}
-                    {f.completedAt
-                      ? new Date(f.completedAt).toLocaleString("fr-FR")
-                      : "Aucun import terminé"}{" "}
-                    {f.errorCode && storeIssueMessage(f.errorCode)}
-                  </p>
-                ))}
-                {dashboard.currentData.notes.map((note) => (
-                  <p key={note}>{note}</p>
-                ))}
-              </section>
-            </>
-          )}
-          {current === "metrics" && (
-            <section className={shared.section}>
-              <h2>Historique normalisé</h2>
-              <label>
-                Indicateur
-                <select
-                  value={metric}
-                  onChange={(e) => {
-                    setMetric(e.target.value);
-                    setPage(1);
-                  }}
-                >
-                  <option value="">Tous</option>
-                  {catalog.data?.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.id} ({m.unit})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className={shared.tableWrapper}>
-                <table className={shared.table}>
-                  <thead>
-                    <tr>
-                      <th>Date</th>
-                      <th>Source / jeu</th>
-                      <th>Métrique</th>
-                      <th>Valeur</th>
-                      <th>Dimensions</th>
-                      <th>Source et fraîcheur</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {metrics.currentData?.items.map((m) => (
-                      <tr key={m.id}>
-                        <td>{m.date}</td>
-                        <td>
-                          {label(STORE_PLATFORM_LABEL, m.platform)}
-                          <small style={{ display: "block" }}>{m.dataset}</small>
-                        </td>
-                        <td>{m.metric}</td>
-                        <td>
-                          {m.value} {m.definition?.unit}
-                        </td>
-                        <td>{m.dimension}</td>
-                        <td>
-                          {m.definition?.source}
-                          <br />
-                          {m.importedAt}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {metrics.currentData &&
-                pagination(metrics.currentData.total, 100)}
-            </section>
-          )}
-          {current === "reviews" && (
-            <>
-              <div className={shared.toolbar}>
-                <label>
-                  Note
-                  <select
-                    value={rating}
-                    onChange={(e) => {
-                      setRating(e.target.value);
-                      setPage(1);
-                    }}
-                  >
-                    <option value="">Toutes</option>
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Recherche
-                  <input
-                    value={search}
-                    maxLength={200}
-                    onChange={(e) => {
-                      setSearch(e.target.value);
-                      setPage(1);
-                    }}
-                  />
-                </label>
-                <label>
-                  Réponse
-                  <select
-                    value={response}
-                    onChange={(e) => {
-                      setResponse(e.target.value);
-                      setPage(1);
-                    }}
-                  >
-                    <option value="">Toutes</option>
-                    <option value="yes">Avec réponse</option>
-                    <option value="no">Sans réponse</option>
-                  </select>
-                </label>
-                <label>
-                  État interne
-                  <select
-                    value={reviewStatus}
-                    onChange={(e) => {
-                      setReviewStatus(e.target.value);
-                      setPage(1);
-                    }}
-                  >
-                    <option value="">Tous</option>
-                    {[
-                      "new",
-                      "in_progress",
-                      "draft",
-                      "pending_approval",
-                      "approved",
-                      "responded",
-                      "closed",
-                    ].map((s) => (
-                      <option key={s} value={s}>
-                        {label(REVIEW_STATUS_LABEL, s)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {records.currentData?.items.map((r) => (
-                <StoreReview
-                  key={r.id}
-                  record={r}
-                  permissions={permissions}
-                  repliesEnabled={
-                    status.data?.features?.reviewReplies !== false
-                  }
-                  done={setMessage}
-                />
-              ))}
-              {records.currentData && pagination(records.currentData.total, 25)}
-            </>
-          )}
-          {["versions", "builds", "vitals"].includes(current ?? "") && (
-            <section className={shared.section}>
-              <h2>{available.find((t) => t[0] === current)?.[1]}</h2>
-              <p>
-                Dernier état importé ; les états officiels ne sont pas des
-                décisions prises par Zwanga.
-              </p>
-              {records.currentData?.items.map((r) =>
-                current === "vitals" ? (
-                  <details key={r.id}>
-                    <summary>
-                      {r.platform} · {r.externalId} · Observé le {r.syncedAt}
-                    </summary>
-                    <pre
-                      style={{
-                        whiteSpace: "pre-wrap",
-                        overflowWrap: "anywhere",
-                      }}
-                    >
-                      {JSON.stringify(r.content, null, 2)}
-                    </pre>
-                  </details>
-                ) : (
-                  <StoreVersion
-                    key={r.id}
-                    record={r}
-                    editable={can("store.integrations.manage")}
-                    done={setMessage}
-                  />
-                ),
-              )}
-              {current === "vitals" && (
-                <p>
-                  Les taux journaliers Android et les crashes Apple sont
-                  consultables dans Statistiques. L’absence d’un diagnostic ne
-                  signifie pas absence d’erreur.
-                </p>
-              )}
-              {records.currentData && pagination(records.currentData.total, 25)}
-            </section>
-          )}
-          {hydrated && rangeValid && ["versions", "metrics"].includes(current ?? "") &&
-            can("store.analytics.read") && (
-              <StoreVersionComparison from={from} to={to} />
-            )}
-          {current === "syncs" && (
-            <section className={shared.section}>
-              <h2>Synchronisations</h2>
-              {can("store.sync.execute") && (
-                <div className={shared.toolbar}>
-                  {(["google", "apple"] as const)
-                    .filter((p) => !platform || p === platform)
-                    .map((p) => (
-                      <fieldset key={p}>
-                        <legend>{label(STORE_PLATFORM_LABEL, p)}</legend>
-                        {status.data?.platforms.find(item => item.platform === p)?.configured !== true && <p>Accès serveur incomplet. Vérifiez la rubrique Configuration avant de lancer un import.</p>}
-                        {p === 'google' && status.data?.features?.googleTemporaryEdits === false && <p>La lecture du catalogue Google n’est pas autorisée sur ce serveur. Les autres imports restent disponibles.</p>}
-                        {(
-                          [
-                            "connection",
-                            "reviews",
-                            "catalog",
-                            "reports",
-                            "vitals",
-                          ] as const
-                        ).map((task) => (
-                          <button
-                            key={task}
-                            disabled={syncState.isLoading || !rangeValid || status.data?.platforms.find(item => item.platform === p)?.configured !== true || (p === 'google' && task === 'catalog' && status.data?.features?.googleTemporaryEdits === false)}
-                            className={shared.secondaryButton}
-                            onClick={() => start(p, task)}
-                          >
-                            {label(STORE_TASK_LABEL, task)}
-                          </button>
-                        ))}
-                      </fieldset>
-                    ))}
-                </div>
-              )}
-              <div className={shared.tableWrapper}>
-                <table className={shared.table}>
-                  <thead>
-                    <tr>
-                      <th>Plateforme / tâche</th>
-                      <th>État</th>
-                      <th>Importés / tentatives</th>
-                      <th>Date</th>
-                      <th>Diagnostic</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {jobs.currentData?.items.map((j) => (
-                      <tr key={j.id}>
-                        <td>
-                          {label(STORE_PLATFORM_LABEL, j.platform)} ·{" "}
-                          {label(STORE_TASK_LABEL, j.task)}
-                          <small style={{ display: "block" }}>{j.id}</small>
-                        </td>
-                        <td>
-                          <StatusBadge
-                            tone={jobTone(j.state)}
-                            running={["pending", "queued", "running"].includes(
-                              j.state,
-                            )}
-                          >
-                            {stateLabel(j.state)}
-                          </StatusBadge>
-                        </td>
-                        <td>
-                          {j.processed} / {j.attempts}
-                        </td>
-                        <td>{new Date(j.createdAt).toLocaleString("fr-FR")}</td>
-                        <td>{storeIssueMessage(j.errorCode)}</td>
-                        <td>
-                          {can("store.sync.execute") &&
-                            !["reply", "analytics_request"].includes(j.task) &&
-                            ["failed", "unavailable", "unknown"].includes(
-                              j.state,
-                            ) && (
-                              <button
-                                disabled={retryState.isLoading}
-                                className={shared.secondaryButton}
-                                onClick={() =>
-                                  run(async () => {
-                                    await retry({
-                                      id: j.id,
-                                      requestId: intent.current.id(
-                                        `retry:${j.id}`,
-                                      ),
-                                    }).unwrap();
-                                    intent.current.complete(`retry:${j.id}`);
-                                  }, "Relance mise en attente.")
-                                }
-                              >
-                                Relancer
-                              </button>
-                            )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p>
-                Une écriture « unknown » n’est jamais rejouée automatiquement :
-                vérifiez d’abord le résultat dans la console officielle.
-              </p>
-              {jobs.currentData && pagination(jobs.currentData.total, 25)}
-            </section>
-          )}
-          {current === "configuration" && (
-            <>
-              <StoreConfiguration done={setMessage} />
-              <section className={shared.section}>
-                <h2>Rapports Apple</h2>
-                <p>
-                  La génération ONGOING doit être demandée explicitement avec
-                  une clé Apple autorisée. La disponibilité peut être différée.
-                </p>
-                <button
-                  className={shared.primaryButton}
-                  disabled={appleState.isLoading}
-                  onClick={async () => {
-                    if (
-                      await confirmAction(
-                        "Demander à Apple la génération continue des rapports pour cette application ?",
-                      )
-                    )
-                      void run(async () => {
-                        await requestApple({
-                          requestId: intent.current.id("apple-analytics"),
-                        }).unwrap();
-                        intent.current.complete("apple-analytics");
-                      }, "Demande mise en attente.");
-                  }}
-                >
-                  Demander les rapports Apple
-                </button>
-              </section>
-            </>
-          )}
-          {current === "alerts" && (
-            <>
-              <section className={shared.section}>
-                <h2>Diagnostics actuels</h2>
-                {alerts.currentData?.items.map((a) => (
-                  <p key={a.id}>
-                    {label(STORE_PLATFORM_LABEL, a.platform)} ·{" "}
-                    {label(STORE_TASK_LABEL, a.task)} : <code>{a.code}</code>
-                  </p>
-                ))}
-              </section>
-              <StoreResources
-                resource="alerts/events"
-                permissions={permissions}
-                done={setMessage}
-              />
-              {can("store.alerts.manage") && (
-                <StoreResources
-                  resource="alerts/rules"
-                  permissions={permissions}
-                  done={setMessage}
-                />
-              )}
-            </>
-          )}
-          {current === "access" && (
-            <StoreResources
-              resource="access"
+          ) : null}
+
+          {hydrated && status.data ? (
+            <TabContent
+              tab={current}
+              status={status.data}
               permissions={permissions}
-              done={setMessage}
+              rangeValid={rangeValid}
+              filters={{ from, to, platform: platform || undefined, country: country || undefined, version: version || undefined }}
+              page={page}
+              setPage={setPage}
+              openTab={openTab}
+              selectDay={(value) => setPeriod(value, value)}
+              metric={metric}
+              setMetric={filter(setMetric)}
+              reviewFilters={{ rating, search, response, reviewStatus }}
+              setReviewFilter={{ rating: filter(setRating), search: filter(setSearch), response: filter(setResponse), reviewStatus: filter(setReviewStatus) }}
+              start={start}
+              startAll={startAll}
+              bulk={bulk}
+              importing={importing}
             />
-          )}
-          {current === "audit" && (
-            <StoreResources
-              resource="audit-logs"
-              permissions={permissions}
-              done={setMessage}
-            />
-          )}
-          {records.currentData?.total === 0 &&
-            ["reviews", "versions", "builds", "vitals"].includes(
-              current ?? "",
-            ) && (
-              <p className={shared.emptyState}>
-                Aucune donnée importée pour ces filtres.
-              </p>
-            )}
-          {can("store.reports.export") && activeTopic && (
-            <section className={shared.section}>
-              <h2>Rapports</h2>
-              <div className={shared.toolbar}>
-                <label>
-                  Rapport
-                  <select
-                    value={activeTopic}
-                    onChange={(e) => setTopic(e.target.value)}
-                  >
-                    {reportTopics.map((v) => (
-                      <option key={v} value={v}>
-                        {label(REPORT_TOPIC_LABEL, v)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {(["csv", "xls", "pdf"] as const).map((format) => (
-                  <button
-                    key={format}
-                    className={shared.secondaryButton}
-                    disabled={exportState.isLoading}
-                    onClick={() => exportData(format)}
-                  >
-                    {format === "pdf" ? "Synthèse PDF" : format.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-              <p>
-                Excel utilise le format .xls existant de Zwanga. Les exports
-                sont journalisés ; 10 000 lignes maximum.
-              </p>
-            </section>
-          )}
+          ) : null}
         </>
       )}
+
+      {exporting ? (
+        <StoreExport
+          permissions={permissions}
+          period={{ from, to, valid: rangeValid }}
+          platform={platform || undefined}
+          onClose={() => setExporting(false)}
+        />
+      ) : null}
     </div>
   );
+}
+
+type Filters = { from: string; to: string; platform?: StorePlatform; country?: string; version?: string };
+
+function TabContent(props: {
+  tab: string;
+  status: NonNullable<ReturnType<typeof useGetStoreStatusQuery>["data"]>;
+  permissions: string[];
+  rangeValid: boolean;
+  filters: Filters;
+  page: number;
+  setPage: (page: number) => void;
+  openTab: (tab: string) => void;
+  selectDay: (date: string) => void;
+  metric: string;
+  setMetric: (metric: string) => void;
+  reviewFilters: { rating: string; search: string; response: string; reviewStatus: string };
+  setReviewFilter: Record<"rating" | "search" | "response" | "reviewStatus", (value: string) => void>;
+  start: (platform: StorePlatform, task: StoreTask) => Promise<void>;
+  startAll: (platform: StorePlatform, tasks: StoreTask[]) => Promise<void>;
+  bulk: StorePlatform | null;
+  importing: boolean;
+}) {
+  const { tab, status, permissions, rangeValid, filters, page, setPage, openTab } = props;
+  const periodTabs = ["monitoring", "overview", "metrics", "reviews"];
+  if (periodTabs.includes(tab) && !rangeValid) return null;
+  switch (tab) {
+    case "monitoring":
+      return <StoreMonitoring filters={filters} status={status} openTab={openTab} />;
+    case "overview":
+      return <StoreIndicators filters={filters} metric={props.metric} setMetric={props.setMetric} selectDay={props.selectDay} />;
+    case "metrics":
+      return <StoreMetricHistory filters={filters} metric={props.metric} setMetric={props.setMetric} page={page} setPage={setPage} />;
+    case "reviews":
+      return (
+        <StoreReviewList
+          filters={filters}
+          values={props.reviewFilters}
+          set={props.setReviewFilter}
+          page={page}
+          setPage={setPage}
+          permissions={permissions}
+          repliesEnabled={status.features?.reviewReplies !== false}
+        />
+      );
+    case "versions":
+    case "builds":
+    case "vitals":
+      return (
+        <StoreRecordList
+          kind={tab === "versions" ? "release" : tab === "builds" ? "build" : "performance"}
+          platform={tab === "builds" ? "apple" : filters.platform}
+          page={page}
+          setPage={setPage}
+          editable={permissions.includes("store.integrations.manage")}
+          canManageTeam={permissions.includes("store.access.manage")}
+        />
+      );
+    case "syncs":
+      return (
+        <StoreSyncs
+          status={status}
+          permissions={permissions}
+          platform={filters.platform}
+          period={{ from: filters.from, to: filters.to, valid: rangeValid }}
+          page={page}
+          setPage={setPage}
+          start={props.start}
+          startAll={props.startAll}
+          bulk={props.bulk}
+          importing={props.importing}
+        />
+      );
+    case "alerts":
+      return <StoreAlerts permissions={permissions} />;
+    case "configuration":
+      return <StoreConfiguration status={status} permissions={permissions} />;
+    case "access":
+      return <StoreAccess permissions={permissions} />;
+    case "audit":
+      return <StoreAudit permissions={permissions} />;
+    default:
+      return null;
+  }
 }

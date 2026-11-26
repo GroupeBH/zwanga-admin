@@ -17,6 +17,15 @@ export interface CatalogueProduct {
   revision: number;
   categoryId?: string;
   commerce?: CommerceTerms;
+  /* Champs supplémentaires renvoyés par GET /zwanga-pro/admin/catalogue. */
+  code?: string;
+  priceMinor?: string;
+  availableStock?: number;
+  supplierName?: string;
+  creditorName?: string;
+  financingModel?: "ZWANGA_DIRECT" | "PARTNER_DIRECT";
+  policyVersion?: string;
+  rules?: { maxInstallments: number; minDepositBps: number; netIncomeBps?: number };
   details: {
     brand?: string;
     model?: string;

@@ -5,6 +5,7 @@ import { useVerifyUserPhoneMutation } from "@/lib/features/users/usersApi";
 import type { User } from "@/lib/features/admin/types";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
 import shared from "../styles/page.module.css";
+import styles from "./UserDetails.module.css";
 
 export default function UserPhoneVerification({
   user,
@@ -29,7 +30,7 @@ export default function UserPhoneVerification({
     try {
       await verifyPhone({ userId: user.id, phone: user.phone, reason: note }).unwrap();
       setReason("");
-      setMessage("Téléphone validé. L’utilisateur peut poursuivre son parcours sans validation OTP du numéro.");
+      setMessage("Téléphone confirmé. La personne peut poursuivre sans saisir le code de vérification.");
     } catch (cause) {
       setError(getApiErrorMessage(cause, "Impossible de valider ce numéro."));
     }
@@ -39,34 +40,47 @@ export default function UserPhoneVerification({
     <section className={shared.section} aria-labelledby="user-phone-title">
       <div className={shared.sectionHeader}>
         <div>
-          <h2 id="user-phone-title">Vérification du téléphone</h2>
-          <p className={shared.mutedText}>{user.phone || "Aucun numéro renseigné."}</p>
+          <h2 id="user-phone-title">Numéro de téléphone</h2>
+          <p className={styles.sectionIntro}>
+            {!user.phone
+              ? "Aucun numéro renseigné sur ce compte."
+              : user.isPhoneVerified
+                ? `Le numéro ${user.phone} est confirmé.`
+                : `Le numéro ${user.phone} n’a pas encore été confirmé avec le code reçu par la personne.`}
+          </p>
         </div>
         <span className={`${shared.badge} ${user.isPhoneVerified ? shared.badgeSuccess : shared.badgeWarning}`}>
-          {user.isPhoneVerified ? "Téléphone validé" : "À valider"}
+          {user.isPhoneVerified ? "Confirmé" : "À confirmer"}
         </span>
       </div>
       {user.phone && !user.isPhoneVerified ? (
-        <form onSubmit={submit}>
+        <form onSubmit={submit} className={styles.decisionBox}>
+          <h3>Confirmer le numéro manuellement</h3>
           <p className={shared.mutedText}>
-            Après avoir contrôlé ce numéro avec l’utilisateur, vous pouvez le valider manuellement.
+            À faire uniquement après avoir vérifié vous-même que ce numéro appartient bien à la
+            personne (appel, présence au bureau…).
           </p>
-          <label className={shared.filterLabel} htmlFor="user-phone-reason">Motif de la validation manuelle</label>
-          <textarea
-            id="user-phone-reason"
-            value={reason}
-            onChange={(event) => { setReason(event.target.value); setError(""); setMessage(""); }}
-            minLength={10}
-            maxLength={300}
-            rows={3}
-            required
-            disabled={isLoading}
-            placeholder="Contrôle effectué et raison de la validation sans OTP…"
-            style={{ width: "100%", borderRadius: 16, border: "1px solid var(--color-border-strong)", background: "var(--color-field)", color: "var(--color-text)", padding: "12px 14px" }}
-          />
+          <div>
+            <label className={styles.fieldLabel} htmlFor="user-phone-reason">
+              Comment avez-vous vérifié ce numéro ?
+            </label>
+            <textarea
+              id="user-phone-reason"
+              className={styles.textArea}
+              value={reason}
+              onChange={(event) => { setReason(event.target.value); setError(""); setMessage(""); }}
+              minLength={10}
+              maxLength={300}
+              rows={3}
+              required
+              disabled={isLoading}
+              placeholder="Ex. : appel au numéro, la personne a confirmé son identité…"
+            />
+            <p className={styles.fieldHelp}>Obligatoire, 10 caractères minimum.</p>
+          </div>
           <div className={shared.rowActions}>
             <button type="submit" className={shared.primaryButton} disabled={isLoading || reason.trim().length < 10}>
-              {isLoading ? "Validation…" : "Valider sans OTP"}
+              {isLoading ? "Confirmation…" : "Confirmer le numéro"}
             </button>
           </div>
         </form>

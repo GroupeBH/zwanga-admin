@@ -1,127 +1,409 @@
 "use client";
 
-import { useRef, useState } from "react";
-import type { FormEvent } from "react";
-import { useGetAppReleasesQuery, usePublishAppReleaseMutation, useWithdrawAppReleaseMutation } from "@/lib/features/appUpdates/appUpdatesApi";
+import Link from "next/link";
+import { useRef, useState, type FormEvent } from "react";
+import { BellRing, CheckCircle2, ExternalLink, Megaphone, RefreshCw, Smartphone, Store, Undo2 } from "lucide-react";
+
+import {
+  useDispatchAppReleaseMutation,
+  useGetAppReleasesQuery,
+  useGetAppUpdateStatusQuery,
+  usePublishAppReleaseMutation,
+  useWithdrawAppReleaseMutation,
+  type AppRelease,
+} from "@/lib/features/appUpdates/appUpdatesApi";
+import { updateDeliveryMessage } from "@/lib/features/appUpdates/delivery";
+import {
+  APP_PLATFORM,
+  activeRelease,
+  checkNewRelease,
+  displayBuild,
+  releaseName,
+  releaseStatus,
+  type AppPlatform,
+} from "@/lib/features/appUpdates/releaseState";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
+import { confirmAction, notify } from "@/app/components/ui/Feedback";
+import { Skeleton } from "@/app/components/ui/Skeleton";
+
 import shared from "../styles/page.module.css";
 import styles from "./page.module.css";
 import { UpdateCampaigns } from "./UpdateCampaigns";
-import Link from 'next/link';
-import { useGetAppUpdateStatusQuery, useDispatchAppReleaseMutation } from '@/lib/features/appUpdates/appUpdatesApi';
-import { updateDeliveryMessage } from '@/lib/features/appUpdates/delivery';
 
-const stores = {
-  ios: "https://apps.apple.com/app/id6756211830",
-  android: "https://play.google.com/store/apps/details?id=com.zwanga",
-};
+const PLATFORMS: AppPlatform[] = ["android", "ios"];
+const formatDate = (value: string) =>
+  Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" }) : "—";
+
 export default function AppUpdatesPage() {
   const service = useGetAppUpdateStatusQuery(undefined, { refetchOnFocus: true, refetchOnReconnect: true });
-  const { data = [], error: loadError, isFetching, refetch } = useGetAppReleasesQuery(undefined, { skip: service.data?.enabled !== true, pollingInterval: 15_000, skipPollingIfUnfocused: true });
-  const [dispatchRelease, dispatching] = useDispatchAppReleaseMutation();
-  const [publish, publishing] = usePublishAppReleaseMutation();
+  const enabled = service.data?.enabled === true;
+  const releases = useGetAppReleasesQuery(undefined, { skip: !enabled, pollingInterval: 15_000, skipPollingIfUnfocused: true });
+  const list = releases.data ?? [];
+  const [platform, setPlatform] = useState<AppPlatform>("android");
+  const form = useRef<HTMLElement>(null);
+
+  const announce = (value: AppPlatform) => {
+    setPlatform(value);
+    form.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  return (
+    <div className={shared.page}>
+      <header className={styles.header}>
+        <div>
+          <h1>Mises à jour de l’application</h1>
+          <p className={shared.mutedText}>
+            Quand une nouvelle version est en ligne sur Google Play ou l’App Store, prévenez les personnes qui ont encore
+            une ancienne version : un message s’affiche dans l’app et une notification leur est envoyée.
+          </p>
+        </div>
+        <Link className={shared.secondaryButton} href="/stores?tab=versions">
+          <Store size={16} aria-hidden="true" />
+          Versions sur les stores
+        </Link>
+      </header>
+
+      <ol className={styles.steps} aria-label="Comment ça marche">
+        <li>
+          <span>1</span>
+          <div>
+            <strong>Publier sur le store</strong>
+            <small>L’équipe technique met la version en ligne sur Google Play ou l’App Store.</small>
+          </div>
+        </li>
+        <li>
+          <span>2</span>
+          <div>
+            <strong>Annoncer ici</strong>
+            <small>
+              {service.data?.automaticFromStores
+                ? "Les versions importées des stores sont annoncées automatiquement. Vous pouvez aussi l’annoncer à la main."
+                : "Indiquez le numéro de version une fois qu’elle est téléchargeable par tous."}
+            </small>
+          </div>
+        </li>
+        <li>
+          <span>3</span>
+          <div>
+            <strong>Les utilisateurs sont prévenus</strong>
+            <small>Seuls les appareils avec une version plus ancienne reçoivent le message.</small>
+          </div>
+        </li>
+      </ol>
+
+      {service.isLoading ? (
+        <Skeleton height={180} radius="var(--radius-lg)" />
+      ) : service.error ? (
+        <div role="alert" className={styles.alert}>
+          <p>{getApiErrorMessage(service.error, "Impossible de vérifier le service des annonces.")}</p>
+          <button type="button" className={shared.secondaryButton} onClick={() => void service.refetch()}>
+            <RefreshCw size={14} aria-hidden="true" />
+            Réessayer
+          </button>
+        </div>
+      ) : !enabled ? (
+        <section className={styles.notice} role="status">
+          <h2>Les annonces de mise à jour sont désactivées</h2>
+          <p>
+            Le serveur n’envoie pas encore ces messages. Demandez à l’équipe technique d’activer le réglage
+            <code> APP_UPDATES_ENABLED </code> du backend puis de redémarrer le service. Rien ne peut être envoyé d’ici là.
+          </p>
+          <button type="button" className={shared.secondaryButton} onClick={() => void service.refetch()}>
+            Vérifier à nouveau
+          </button>
+        </section>
+      ) : (
+        <>
+          <section className={styles.block} aria-labelledby="current-title">
+            <div className={shared.sectionHeader}>
+              <div>
+                <h2 id="current-title">En ce moment</h2>
+                <p className={shared.mutedText}>Une seule annonce est active par plateforme : la plus récente remplace la précédente.</p>
+              </div>
+              <button type="button" className={shared.secondaryButton} disabled={releases.isFetching} onClick={() => void releases.refetch()}>
+                <RefreshCw size={14} aria-hidden="true" />
+                {releases.isFetching ? "Actualisation…" : "Actualiser"}
+              </button>
+            </div>
+            {releases.error ? (
+              <p role="alert" className={styles.alert}>{getApiErrorMessage(releases.error, "Impossible de charger les annonces.")}</p>
+            ) : releases.isLoading ? (
+              <Skeleton height={150} radius="var(--radius-lg)" />
+            ) : (
+              <div className={styles.platformGrid}>
+                {PLATFORMS.map((item) => (
+                  <PlatformCard key={item} platform={item} release={activeRelease(item, list)} onAnnounce={() => announce(item)} />
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section ref={form} className={styles.block} aria-labelledby="publish-title">
+            <ReleaseForm platform={platform} onPlatform={setPlatform} releases={list} listReady={!!releases.data} />
+          </section>
+
+          <UpdateCampaigns releases={list} />
+
+          <section className={styles.block} aria-labelledby="history-title">
+            <h2 id="history-title">Historique des annonces</h2>
+            {!list.length ? (
+              <p className={shared.emptyState}>{releases.isFetching ? "Chargement…" : "Aucune version annoncée pour le moment."}</p>
+            ) : (
+              <div className={shared.tableWrapper}>
+                <table className={shared.table}>
+                  <thead>
+                    <tr>
+                      <th>Version</th>
+                      <th>Annoncée le</th>
+                      <th>Origine</th>
+                      <th>État</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((release) => {
+                      const status = releaseStatus(release, list);
+                      return (
+                        <tr key={release.id}>
+                          <td>
+                            <strong>{releaseName(release)}</strong>
+                            {release.notes ? <small className={styles.rowNote}>{release.notes}</small> : null}
+                          </td>
+                          <td>{formatDate(release.publishedAt)}</td>
+                          <td>{release.source === "store" ? "Import automatique du store" : "Annonce manuelle"}</td>
+                          <td>
+                            <span className={`${shared.badge} ${status.tone === "success" ? shared.badgeSuccess : status.tone === "warning" ? shared.badgeWarning : ""}`}>
+                              {status.label}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PlatformCard({ platform, release, onAnnounce }: { platform: AppPlatform; release: AppRelease | null; onAnnounce: () => void }) {
+  const [dispatch, dispatching] = useDispatchAppReleaseMutation();
   const [withdraw, withdrawing] = useWithdrawAppReleaseMutation();
-  const [platform, setPlatform] = useState<"ios" | "android">("android");
+  const lock = useRef(false);
+  const info = APP_PLATFORM[platform];
+  const busy = dispatching.isLoading || withdrawing.isLoading;
+
+  const resend = async () => {
+    if (!release || lock.current) return;
+    lock.current = true;
+    try {
+      notify(updateDeliveryMessage(await dispatch(release.id).unwrap()), "success");
+    } catch (error) {
+      notify(getApiErrorMessage(error, "Impossible de préparer les notifications."), "error");
+    } finally {
+      lock.current = false;
+    }
+  };
+  const remove = async () => {
+    if (!release || lock.current) return;
+    const confirmed = await confirmAction({
+      title: `Retirer l’annonce ${info.label} ${release.version} ?`,
+      message: "Le message de mise à jour ne s’affichera plus dans l’app. Les notifications déjà reçues ne peuvent pas être rappelées.",
+      confirmLabel: "Retirer l’annonce",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    lock.current = true;
+    try {
+      await withdraw(release.id).unwrap();
+      notify("Annonce retirée.", "success");
+    } catch (error) {
+      notify(getApiErrorMessage(error, "Impossible de retirer l’annonce."), "error");
+    } finally {
+      lock.current = false;
+    }
+  };
+
+  return (
+    <article className={`${styles.platformCard} ${release ? styles.platformActive : ""}`}>
+      <header>
+        <Smartphone size={18} aria-hidden="true" />
+        <strong>{info.label}</strong>
+        <span>{info.store}</span>
+      </header>
+      {release ? (
+        <>
+          <p className={styles.bigVersion}>
+            {release.version}
+            <small>build {displayBuild(release.build)}</small>
+          </p>
+          <p className={shared.mutedText}>
+            <CheckCircle2 size={14} aria-hidden="true" /> Annoncée le {formatDate(release.publishedAt)}
+            {release.source === "store" ? " · import automatique" : ""}
+          </p>
+          <div className={styles.cardActions}>
+            <button type="button" className={shared.secondaryButton} disabled={busy} onClick={() => void resend()}
+              title="Prépare les notifications pour les appareils qui n’ont pas encore été prévenus. Aucun doublon n’est envoyé.">
+              <BellRing size={14} aria-hidden="true" />
+              {dispatching.isLoading ? "Préparation…" : "Relancer les notifications"}
+            </button>
+            <button type="button" className={shared.secondaryButton} disabled={busy} onClick={() => void remove()}>
+              <Undo2 size={14} aria-hidden="true" />
+              Retirer
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className={styles.noRelease}>Aucune annonce active</p>
+          <p className={shared.mutedText}>Les utilisateurs {info.label} ne voient aucun message de mise à jour.</p>
+          <div className={styles.cardActions}>
+            <button type="button" className={shared.secondaryButton} onClick={onAnnounce}>
+              <Megaphone size={14} aria-hidden="true" />
+              Annoncer une version
+            </button>
+          </div>
+        </>
+      )}
+    </article>
+  );
+}
+
+function ReleaseForm({ platform, onPlatform, releases, listReady }: {
+  platform: AppPlatform;
+  onPlatform: (platform: AppPlatform) => void;
+  releases: AppRelease[];
+  listReady: boolean;
+}) {
+  const [publish, publishing] = usePublishAppReleaseMutation();
   const [version, setVersion] = useState("");
   const [build, setBuild] = useState("");
   const [notes, setNotes] = useState("");
   const [confirmed, setConfirmed] = useState(false);
-  const [withdrawId, setWithdrawId] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const [failure, setFailure] = useState("");
   const lock = useRef(false);
-  const busy = publishing.isLoading || withdrawing.isLoading || dispatching.isLoading;
-  const unconfirm = () => { setConfirmed(false); setMessage(""); };
+  const info = APP_PLATFORM[platform];
+  const current = activeRelease(platform, releases);
+  const check = checkNewRelease({ platform, version, build }, releases);
+  const problem =
+    check.kind === "invalid"
+      ? check.field === "version"
+        ? "Le numéro de version doit ressembler à 1.5.0 (chiffres séparés par des points)."
+        : "Le numéro de build doit être un nombre, par ex. 42."
+      : check.kind === "duplicate"
+        ? check.release.available
+          ? `Cette version est déjà annoncée depuis le ${formatDate(check.release.publishedAt)}. Utilisez « Relancer les notifications » si besoin.`
+          : "Cette version a déjà été annoncée puis retirée ou remplacée : elle ne peut pas être annoncée de nouveau."
+        : check.kind === "older"
+          ? `Une version plus récente a déjà été annoncée (${releaseName(check.release)}). Vérifiez les numéros saisis.`
+          : "";
+  const ready = check.kind === "ok" && confirmed && !publishing.isLoading;
+  const edit = <T,>(setter: (value: T) => void) => (value: T) => {
+    setter(value);
+    setConfirmed(false);
+    setFailure("");
+  };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!confirmed || lock.current) return;
+    if (!ready || lock.current) return;
+    const confirmedSend = await confirmAction({
+      title: `Annoncer ${info.label} ${version.trim()} ?`,
+      message: `Les utilisateurs ${info.label} qui ont une version plus ancienne verront un message de mise à jour dans l’app et recevront une notification.`,
+      confirmLabel: "Annoncer la mise à jour",
+    });
+    if (!confirmedSend) return;
     lock.current = true;
-    setError(""); setMessage("");
+    setFailure("");
     try {
       const release = await publish({ platform, version: version.trim(), build: build.trim(), notes: notes.trim(), storeAvailabilityConfirmed: true }).unwrap();
+      notify(
+        release.available
+          ? `Mise à jour annoncée. ${updateDeliveryMessage(release.dispatch)}`
+          : "Cette version avait déjà été retirée : aucune annonce n’a été envoyée.",
+        release.available ? "success" : "info",
+      );
+      setVersion("");
+      setBuild("");
+      setNotes("");
       setConfirmed(false);
-      setMessage(release.available
-        ? `Annonce enregistrée. ${updateDeliveryMessage(release.dispatch)}`
-        : "Cette version avait déjà été retirée. Aucune nouvelle annonce ne sera envoyée.");
-    } catch (reason) { setError(getApiErrorMessage(reason, "Impossible d’enregistrer l’annonce.")); }
-    finally { lock.current = false; }
-  };
-  const removeAnnouncement = async (id: string) => {
-    if (lock.current) return;
-    lock.current = true;
-    setError(""); setMessage("");
-    try {
-      await withdraw(id).unwrap();
-      setWithdrawId(null);
-      setMessage("Annonce retirée. Les notifications déjà livrées ne peuvent pas être rappelées.");
-    } catch (reason) { setError(getApiErrorMessage(reason, "Impossible de retirer l’annonce.")); }
-    finally { lock.current = false; }
-  };
-  const prepare = async (id: string) => {
-    if (lock.current) return;
-    lock.current = true; setError(''); setMessage('');
-    try { setMessage(updateDeliveryMessage(await dispatchRelease(id).unwrap())); }
-    catch (cause) { setError(getApiErrorMessage(cause, 'Impossible de préparer les notifications.')); }
-    finally { lock.current = false; }
+    } catch (error) {
+      setFailure(getApiErrorMessage(error, "Impossible d’enregistrer l’annonce. Réessayez : la même version ne sera pas annoncée deux fois."));
+    } finally {
+      lock.current = false;
+    }
   };
 
-  return <div className={shared.page}>
-    <header><h1>Mises à jour de l’application</h1>
-      <p className={shared.mutedText}>Annoncez une version disponible sur le store par un message dans l’app et une notification push.</p>
-    </header>
-    <nav className={shared.toolbar} aria-label="Parcours de publication">
-      <a className={shared.secondaryButton} href="#publish-title">1. Annoncer une version</a>
-      <a className={shared.secondaryButton} href="#history-title">2. Vérifier l’envoi</a>
-      <a className={shared.secondaryButton} href="#manual-update-title">3. Message complémentaire</a>
-      <Link className={shared.secondaryButton} href="/stores?tab=versions">Versions des stores</Link>
-    </nav>
-    {service.isLoading && <p role="status">Vérification du service de notification…</p>}
-    {service.error && <p role="alert" className={shared.errorText}>{getApiErrorMessage(service.error, 'Impossible de vérifier le service. Vérifiez que le backend est à jour.')} <button className={shared.secondaryButton} onClick={() => void service.refetch()}>Réessayer</button></p>}
-    {service.data && !service.data.enabled && <section className={styles.section} role="status"><h2>Notifications désactivées</h2><p>Ce serveur n’active pas encore les annonces de mise à jour. Activez APP_UPDATES_ENABLED dans la configuration du backend, puis redémarrez le service. Aucun envoi ne peut être déclenché tant que ce réglage est désactivé.</p></section>}
-    {service.data?.enabled && !service.data.automaticFromStores && <p className={shared.mutedText}>L’import des stores ne crée pas d’annonce automatiquement sur ce serveur. Pour notifier les utilisateurs, annoncez la version ci-dessous après avoir vérifié sa disponibilité publique.</p>}
-    {error && <p role="alert" className={shared.errorText}>{error}</p>}
-    {message && <p role="status" className={shared.helpText}>{message}</p>}
-    <section className={styles.section} aria-labelledby="publish-title">
-      <h2 id="publish-title">Nouvelle annonce</h2>
-      <form onSubmit={submit} className={styles.form}>
-        <fieldset disabled={busy || service.data?.enabled !== true} className={styles.fields}>
-          <div className={styles.grid}>
-            <label>Plateforme<select value={platform} onChange={e => { setPlatform(e.target.value as "ios" | "android"); unconfirm(); }}>
-              <option value="android">Android · Google Play</option><option value="ios">iOS · App Store</option>
-            </select></label>
-            <label>Version publique<input required value={version} maxLength={32} pattern="[0-9]+(\.[0-9]+){0,2}" placeholder="1.5.0" onChange={e => { setVersion(e.target.value); unconfirm(); }} /></label>
-            <label>Numéro de build<input required value={build} maxLength={32} pattern="[0-9]+(\.[0-9]+){0,2}" placeholder={platform === "ios" ? "12" : "42"} onChange={e => { setBuild(e.target.value); unconfirm(); }} /></label>
-          </div>
-          <label>Nouveautés à afficher<textarea value={notes} maxLength={500} rows={3} onChange={e => { setNotes(e.target.value); unconfirm(); }} /></label>
-          <p className={shared.mutedText}>Cette action ne publie pas l’application sur les stores. Elle déclenche automatiquement l’annonce pour les versions antérieures, y compris les installations abonnées sans compte.</p>
-          <a className={styles.storeLink} href={stores[platform]} target="_blank" rel="noopener noreferrer">Vérifier la fiche {platform === "ios" ? "App Store" : "Google Play"} ↗</a>
-          <label className={styles.confirm}>
-            <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} required />
-            Je confirme que cette version et ce build sont téléchargeables par tous les utilisateurs ciblés, sans déploiement progressif.
-          </label>
-          <button className={shared.primaryButton} disabled={!confirmed || busy || !!loadError} type="submit">{publishing.isLoading ? "Enregistrement…" : "Annoncer la mise à jour"}</button>
-        </fieldset>
-      </form>
-    </section>
-    <section className={styles.section} aria-labelledby="history-title">
-      <div className={shared.sectionHeader}><h2 id="history-title">Historique des annonces</h2>
-        <button type="button" className={shared.secondaryButton} disabled={isFetching} onClick={() => refetch()}>{isFetching ? "Actualisation…" : "Actualiser"}</button>
+  return (
+    <form onSubmit={submit} className={styles.form}>
+      <div>
+        <h2 id="publish-title">Annoncer une nouvelle version</h2>
+        <p className={shared.mutedText}>Cette action ne publie rien sur les stores : elle prévient les utilisateurs d’une version déjà disponible.</p>
       </div>
-      {loadError ? <p role="alert" className={shared.errorText}>{getApiErrorMessage(loadError, "Impossible de charger les annonces.")}</p>
-        : !data.length ? <p className={shared.emptyState}>{isFetching ? "Chargement…" : "Aucune version annoncée."}</p>
-        : <div className={shared.tableWrapper}><table className={shared.table}>
-          <thead><tr><th>Plateforme</th><th>Version / build</th><th>Annoncée le</th><th>Statut</th><th>Action</th></tr></thead>
-          <tbody>{data.map(item => <tr key={item.id}>
-            <td>{item.platform === "ios" ? "iOS" : "Android"}</td><td>{item.version} / {item.build}</td>
-            <td>{new Date(item.publishedAt).toLocaleString("fr-CD")}</td><td>{item.available ? "Active" : "Inactive"}</td>
-            <td>{item.available && <button type="button" className={shared.secondaryButton} disabled={busy} onClick={() => void prepare(item.id)}>{dispatching.isLoading ? 'Préparation…' : 'Préparer les notifications'}</button>}{item.available && (withdrawId === item.id ? <div className={shared.rowActions}>
-              <button type="button" className={shared.dangerButton} disabled={busy} onClick={() => void removeAnnouncement(item.id)}>Confirmer le retrait</button>
-              <button type="button" className={shared.secondaryButton} disabled={busy} onClick={() => setWithdrawId(null)}>Annuler</button>
-            </div> : <button type="button" className={shared.secondaryButton} disabled={busy} onClick={() => setWithdrawId(item.id)}>Retirer l’annonce</button>)}</td>
-          </tr>)}</tbody>
-        </table></div>}
-    </section>
-    {service.data?.enabled && <UpdateCampaigns releases={data} />}
-  </div>;
+
+      <fieldset className={styles.choice} disabled={publishing.isLoading}>
+        <legend>Plateforme</legend>
+        {PLATFORMS.map((item) => {
+          const active = activeRelease(item, releases);
+          return (
+            <label key={item} className={item === platform ? styles.choiceActive : undefined}>
+              <input type="radio" name="platform" value={item} checked={item === platform} onChange={() => edit(onPlatform)(item)} />
+              <strong>{APP_PLATFORM[item].label} · {APP_PLATFORM[item].store}</strong>
+              <small>{active ? `Actuellement annoncée : ${active.version} (build ${displayBuild(active.build)})` : "Aucune version annoncée"}</small>
+            </label>
+          );
+        })}
+      </fieldset>
+
+      <fieldset className={styles.fields} disabled={publishing.isLoading}>
+        <div className={styles.grid}>
+          <label className={check.kind === "invalid" && check.field === "version" ? styles.invalid : undefined}>
+            <span>Numéro de version <em aria-hidden="true">*</em></span>
+            <input value={version} maxLength={32} inputMode="decimal" placeholder={current ? `après ${current.version}` : "1.5.0"} onChange={(event) => edit(setVersion)(event.target.value)} />
+            <small>Celui affiché sur la fiche du store, par ex. 1.5.0.</small>
+          </label>
+          <label className={check.kind === "invalid" && check.field === "build" ? styles.invalid : undefined}>
+            <span>Numéro de build <em aria-hidden="true">*</em></span>
+            <input value={build} maxLength={32} inputMode="numeric" placeholder={platform === "ios" ? "12" : "42"} onChange={(event) => edit(setBuild)(event.target.value)} />
+            <small>{info.buildHint}</small>
+          </label>
+        </div>
+        <label>
+          <span>Nouveautés à montrer aux utilisateurs</span>
+          <textarea value={notes} maxLength={500} rows={3} placeholder="Ex. : Paiement plus rapide et corrections de bugs." onChange={(event) => edit(setNotes)(event.target.value)} />
+          <small className={styles.counter}>{notes.length} / 500 · facultatif</small>
+        </label>
+
+        {problem ? <p role="alert" className={styles.alert}>{problem}</p> : null}
+        {!listReady ? <p className={shared.mutedText}>L’historique n’est pas chargé : le serveur vérifiera lui-même que la version est nouvelle.</p> : null}
+
+        <div className={styles.preview} aria-label="Aperçu dans l’application">
+          <span className={styles.previewLabel}>Aperçu dans l’app</span>
+          <div className={styles.previewCard}>
+            <strong>Nouvelle version disponible</strong>
+            <p>Zwanga {version.trim() || "x.y.z"} est disponible sur {info.store}.</p>
+            {notes.trim() ? <p className={styles.previewNotes}>{notes.trim()}</p> : null}
+            <span className={styles.previewButton}>Mettre à jour</span>
+          </div>
+        </div>
+
+        <a className={styles.storeLink} href={info.url} target="_blank" rel="noopener noreferrer">
+          <ExternalLink size={14} aria-hidden="true" />
+          Vérifier que la version est en ligne sur {info.store}
+        </a>
+        <label className={styles.confirm}>
+          <input type="checkbox" checked={confirmed} disabled={check.kind !== "ok"} onChange={(event) => setConfirmed(event.target.checked)} />
+          <span>Je confirme que cette version est téléchargeable par tous les utilisateurs {info.label}, sans déploiement progressif en cours.</span>
+        </label>
+        {failure ? <p role="alert" className={styles.alert}>{failure}</p> : null}
+        <button className={shared.primaryButton} disabled={!ready} type="submit">
+          <Megaphone size={16} aria-hidden="true" />
+          {publishing.isLoading ? "Enregistrement…" : "Annoncer la mise à jour"}
+        </button>
+      </fieldset>
+    </form>
+  );
 }

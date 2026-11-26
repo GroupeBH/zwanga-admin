@@ -29,7 +29,9 @@ function fixture(kind = 'helmet') {
     useRef(initial) { const i = cursor++; return slots[i] ?? (slots[i] = { current: initial }); },
   };
   const model = transpile('lib/features/assetCredits/assetCreditModel.ts');
-  const { OfferDialog } = transpile('app/(admin)/asset-credits/page.tsx', {
+  const { OfferDialog } = transpile('app/(admin)/asset-credits/AssetCreditsWorkspace.tsx', {
+    '@/lib/features/assetCredits/proCreditApi': { useGetProProductsQuery: () => ({}) },
+    '@/lib/features/credit/recovery': transpile('lib/features/credit/recovery.ts'),
     react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
     'next/link': 'Link', 'lucide-react': {},
     '@/lib/credit-cost': transpile('lib/credit-cost.ts'),

@@ -1,712 +1,336 @@
 "use client";
+
 import Link from "next/link";
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState } from "react";
+import { AlertTriangle, CarFront, FileText, Package, Pencil, Plus, Search, Smartphone, Store } from "lucide-react";
+
 import {
-  useCommerceConfigurationQuery,
   useAdminCommerceCategoriesQuery,
   useAdminCommerceProductsQuery,
-  useCreateCommerceProductMutation,
-  useConfigureCommerceProductMutation,
   useEnableCommerceProductMutation,
-  useSaveCommerceCategoryMutation,
-  type CommerceTerms,
-  type ProductInput,
   type CatalogueProduct,
 } from "@/lib/features/assetCredits/commerceApi";
+import { formatFc } from "@/lib/features/assetCredits/assetCreditModel";
+import { PERIOD_LABEL, PRODUCT_KIND, savedPrices, type ProductKind } from "@/lib/features/assetCredits/cataloguePricing";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
-import shared from "../../styles/page.module.css";
-import styles from "../../asset-credits/asset-credits.module.css";
+import { useUrlState } from "@/lib/utils/useUrlState";
+import { confirmAction, notify } from "@/app/components/ui/Feedback";
+import { Skeleton } from "@/app/components/ui/Skeleton";
 
-function minor(value: string) {
-  if (!/^\d{1,10}(?:[.,]\d)?$/.test(value.trim()))
-    throw Error("Montant en FC invalide (une décimale maximum).");
-  const [whole, fraction = ""] = value.trim().replace(",", ".").split(".");
-  return (BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"))).toString();
+import shared from "../../styles/page.module.css";
+import styles from "./catalogue.module.css";
+import CategoryManager from "./CategoryManager";
+import ProductEditor from "./ProductEditor";
+
+const KIND_ICON: Record<ProductKind, typeof Package> = {
+  phone: Smartphone,
+  equipment: Package,
+  document: FileText,
+  vehicle: CarFront,
+};
+
+type StatusFilter = "all" | "online" | "hidden";
+
+/** Points à vérifier avant de proposer un produit dans l'application. */
+function readinessWarnings(product: CatalogueProduct) {
+  const warnings: string[] = [];
+  if (!product.commerce) warnings.push("Les prix et les formules ne sont pas encore définis.");
+  if (product.kind !== "document" && !product.availableStock) warnings.push("Aucune unité en stock : les commandes ne pourront pas être livrées.");
+  if (!product.details.imageUrl) warnings.push("Pas de photo : le produit sera moins attractif.");
+  if (!product.categoryId) warnings.push("Aucune catégorie : le produit sera difficile à trouver.");
+  return warnings;
 }
-const fc = (value: string) => Number(value) / 100;
-export default function CommerceCatalogueAdmin() {
-  const config = useCommerceConfigurationQuery(),
-    categories = useAdminCommerceCategoriesQuery(),
-    [after, setAfter] = useState<string>();
+
+export default function CatalogueAndPricing() {
+  const [rawTab, setTab] = useUrlState<string>("vue", "produits");
+  const tab = rawTab === "categories" ? "categories" : "produits";
+  const [after, setAfter] = useState<string>();
   const products = useAdminCommerceProductsQuery(after);
-  const [create] = useCreateCommerceProductMutation(),
-    [configure] = useConfigureCommerceProductMutation(),
-    [enable] = useEnableCommerceProductMutation(),
-    [saveCategory] = useSaveCommerceCategoryMutation();
-  const [selected, setSelected] = useState<CatalogueProduct>(),
-    [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false),
-    [formKey, setFormKey] = useState(0);
-  const [plans, setPlans] = useState<CommerceTerms["plans"]>([
-    { id: "three-months", period: "month", count: 3 },
-  ]);
-  const [cost, setCost] = useState(""),
-    [expenses, setExpenses] = useState("0"),
-    [margin, setMargin] = useState("");
-  const lock = useRef(false),
-    creation = useRef<{
-      payload: string;
-      mutationId: string;
-      productId?: string;
-    } | null>(null),
-    configuration = useRef<{ payload: string; mutationId: string } | null>(
-      null,
-    );
-  let total = 0,
-    cash = 0;
-  try {
-    const amount =
-      BigInt(minor(cost || "0")) +
-      BigInt(minor(expenses || "0")) +
-      BigInt(minor(margin || "0"));
-    total = Number(amount) / 100;
-    cash = Number(((amount * 8000n) / 10000n / 10n) * 10n) / 100;
-  } catch {
-    /* Incomplete input; authoritative validation runs before save. */
-  }
-  const edit = (p?: CatalogueProduct) => {
-    setSelected(p);
-    setFormKey((k) => k + 1);
-    setCost(p?.commerce ? String(fc(p.commerce.acquisitionMinor)) : "");
-    setExpenses(p?.commerce ? String(fc(p.commerce.expensesMinor)) : "0");
-    setMargin(p?.commerce ? String(fc(p.commerce.marginMinor)) : "");
-    setPlans(
-      p?.commerce?.plans ?? [{ id: "three-months", period: "month", count: 3 }],
-    );
-    setMessage("");
-    creation.current = null;
-    configuration.current = null;
-  };
-  const submit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const categories = useAdminCommerceCategoriesQuery();
+  const [enable, enableState] = useEnableCommerceProductMutation();
+  const [editing, setEditing] = useState<CatalogueProduct | null | false>(false);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [kind, setKind] = useState<ProductKind | "">("");
+  const [category, setCategory] = useState("");
+  const lock = useRef(false);
+
+  const items = products.currentData?.items ?? [];
+  const categoryName = new Map((categories.currentData?.items ?? []).map((item) => [item.id, item.name]));
+  const productCounts = new Map<string, number>();
+  for (const item of items) if (item.categoryId) productCounts.set(item.categoryId, (productCounts.get(item.categoryId) ?? 0) + 1);
+
+  const needle = search.trim().toLowerCase();
+  const visible = items.filter(
+    (item) =>
+      (status === "all" || (status === "online") === item.enabled) &&
+      (!kind || item.kind === kind) &&
+      (!category || item.categoryId === category) &&
+      (!needle || [item.name, item.details.brand, item.details.model, item.code].some((value) => value?.toLowerCase().includes(needle)))
+  );
+  const online = items.filter((item) => item.enabled).length;
+  const noStock = items.filter((item) => item.enabled && item.kind !== "document" && !item.availableStock).length;
+  const paged = Boolean(after || products.currentData?.nextCursor);
+  const filtered = Boolean(needle || status !== "all" || kind || category);
+
+  const toggle = async (product: CatalogueProduct) => {
     if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setMessage("");
-    try {
-      const form = new FormData(e.currentTarget),
-        get = (name: string) => String(form.get(name) ?? "").trim();
-      const terms: CommerceTerms = {
-        version: "commerce-v1",
-        acquisitionMinor: minor(cost),
-        expensesMinor: minor(expenses),
-        marginMinor: minor(margin),
-        minimumMarginMinor: minor(get("minimumMargin")),
-        depositMinor: minor(get("deposit")),
-        plans,
-      };
-      let productId = selected?.id;
-      if (!productId) {
-        const input: Omit<ProductInput, "mutationId"> = {
-          kind: get("kind") as ProductInput["kind"],
-          code: get("code"),
-          name: get("name"),
-          description: get("description"),
-          supplierId: get("supplier"),
-          sellerId: get("seller"),
-          creditorId: get("creditor"),
-          policyId: get("policy"),
-          financingModel: get("model") as ProductInput["financingModel"],
-          currency: "CDF",
-          priceMinor: (
-            BigInt(terms.acquisitionMinor) +
-            BigInt(terms.expensesMinor) +
-            BigInt(terms.marginMinor)
-          ).toString(),
-          feeMinor: "0",
-          vehicleTypes: [],
-          requiredEvidence: get("evidence")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
-          processingDays: Number(get("days")),
-          brand: get("brand") || undefined,
-          model: get("deviceModel") || undefined,
-          imageUrl: get("image") || undefined,
-          specifications: get("specifications") || undefined,
-          warranty: get("warranty") || undefined,
-        };
-        const payload = JSON.stringify(input);
-        if (
-          !creation.current?.productId &&
-          creation.current?.payload !== payload
-        )
-          creation.current = { payload, mutationId: crypto.randomUUID() };
-        productId = creation.current.productId;
-        if (!productId) {
-          const result = await create({
-            ...input,
-            mutationId: creation.current.mutationId,
-          }).unwrap();
-          creation.current.productId = result.id;
-          productId = result.id;
-        }
-      }
-      const body = {
-        id: productId,
-        revision: selected?.revision ?? 1,
-        categoryId: get("category"),
-        commerce: terms,
-        metadata: {
-          name: get("name"),
-          description: get("description"),
-          brand: get("brand") || undefined,
-          model: get("deviceModel") || undefined,
-          imageUrl: get("image") || undefined,
-          specifications: get("specifications") || undefined,
-          warranty: get("warranty") || undefined,
-        },
-      };
-      const payload = JSON.stringify(body);
-      if (configuration.current?.payload !== payload)
-        configuration.current = { payload, mutationId: crypto.randomUUID() };
-      const saved = await configure({
-        ...body,
-        mutationId: configuration.current.mutationId,
-      }).unwrap();
-      if (selected)
-        setSelected({ ...selected, revision: saved.revision, commerce: terms });
-      else {
-        creation.current = null;
-        setFormKey((k) => k + 1);
-      }
-      setMessage(
-        "Offre enregistrée et désactivée pour contrôle. Les contrats existants sont inchangés. Activez-la après validation.",
-      );
-      void products.refetch();
-    } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : getApiErrorMessage(
-              error,
-              "Impossible d’enregistrer. Vérifiez les droits et les montants.",
+    const warnings = product.enabled ? [] : readinessWarnings(product);
+    const confirmed = await confirmAction(
+      product.enabled
+        ? {
+            title: `Retirer « ${product.name} » de l’application ?`,
+            message: "Les conducteurs ne pourront plus l’acheter. Les contrats déjà signés ne changent pas.",
+            confirmLabel: "Retirer de l’application",
+            tone: "danger",
+          }
+        : {
+            title: `Proposer « ${product.name} » dans l’application ?`,
+            message: (
+              <>
+                <p>Les conducteurs pourront l’acheter aux prix et formules affichés.</p>
+                {warnings.length ? (
+                  <ul className={styles.warnings}>
+                    {warnings.map((warning) => <li key={warning}>{warning}</li>)}
+                  </ul>
+                ) : (
+                  <p>Prix, photo, catégorie et stock sont renseignés.</p>
+                )}
+              </>
             ),
-      );
+            confirmLabel: warnings.length ? "Proposer quand même" : "Proposer dans l’application",
+            tone: "default",
+          }
+    );
+    if (!confirmed) return;
+    lock.current = true;
+    try {
+      await enable({ id: product.id, enabled: !product.enabled }).unwrap();
+      notify(product.enabled ? "Produit retiré de l’application." : "Produit proposé dans l’application.", "success");
+    } catch (error) {
+      notify(getApiErrorMessage(error, "Modification refusée : vérifiez vos droits."), "error");
     } finally {
       lock.current = false;
-      setBusy(false);
     }
   };
+
+  const accessError = products.error ?? categories.error;
+
   return (
     <div className={shared.page}>
-      <header className={shared.sectionHeader}>
+      <header className={styles.header}>
         <div>
           <h1>Catalogue et tarifs</h1>
-          <p>
-            Prix comptant, formules à crédit et conditions visibles avant
-            accord.
+          <p className={shared.mutedText}>
+            Les biens que les conducteurs peuvent acheter dans l’application, comptant ou à crédit. Un produit créé ou modifié reste masqué tant que vous ne le proposez pas.
           </p>
         </div>
-        <Link href="/zwanga-pro">Dossiers et contrats →</Link>
-      </header>
-      {(config.isError || products.isError || categories.isError) && (
-        <p role="alert" className={styles.error}>
-          Configuration indisponible ou habilitation insuffisante. Vérifiez le
-          module et vos droits.
-        </p>
-      )}
-      <section className={shared.section}>
-        <h2>Produits</h2>
-        <button
-          type="button"
-          className={shared.secondaryButton}
-          disabled={busy}
-          onClick={() => edit()}
-        >
-          Nouveau produit
-        </button>
-        {products.currentData?.items.map((p) => (
-          <div key={p.id} className={styles.headerActions}>
-            <strong>{p.name}</strong>
-            <span>{p.enabled ? "Publié" : "Désactivé"}</span>
-            <button type="button" disabled={busy} onClick={() => edit(p)}>
-              Tarifs et formules
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={async () => {
-                if (lock.current) return;
-                lock.current = true;
-                setBusy(true);
-                try {
-                  await enable({ id: p.id, enabled: !p.enabled }).unwrap();
-                  setMessage(
-                    p.enabled
-                      ? "Produit retiré du catalogue."
-                      : "Produit publié.",
-                  );
-                } catch (e) {
-                  setMessage(getApiErrorMessage(e, "Activation refusée."));
-                } finally {
-                  lock.current = false;
-                  setBusy(false);
-                }
-              }}
-            >
-              {p.enabled ? "Désactiver" : "Activer après contrôle"}
-            </button>
-          </div>
-        ))}
-        {products.currentData?.nextCursor && (
-          <button
-            onClick={() =>
-              setAfter(products.currentData?.nextCursor ?? undefined)
-            }
-          >
-            Suivants
+        <div className={styles.headerActions}>
+          <Link href="/zwanga-services/credits" className={shared.secondaryButton}>Échéances et impayés</Link>
+          <button type="button" className={shared.primaryButton} onClick={() => setEditing(null)}>
+            <Plus size={16} aria-hidden="true" />
+            Nouveau produit
           </button>
-        )}
-        {after && (
-          <button onClick={() => setAfter(undefined)}>Première page</button>
-        )}
-      </section>
-      <section className={shared.section}>
-        <h2>{selected ? selected.name : "Créer une offre"}</h2>
-        <form key={formKey} className={styles.form} onSubmit={submit}>
-          <fieldset disabled={busy} className={styles.fieldset}>
-            {selected && (
-              <>
-                <label className={styles.field}>
-                  Nom
-                  <input
-                    name="name"
-                    defaultValue={selected.name}
-                    required
-                    minLength={3}
-                    maxLength={160}
-                  />
-                </label>
-                <label className={styles.field}>
-                  Description
-                  <textarea
-                    name="description"
-                    defaultValue={selected.description}
-                    required
-                    minLength={3}
-                    maxLength={4000}
-                  />
-                </label>
-                <label className={styles.field}>
-                  Marque
-                  <input
-                    name="brand"
-                    defaultValue={selected.details.brand}
-                    maxLength={100}
-                  />
-                </label>
-                <label className={styles.field}>
-                  Modèle
-                  <input
-                    name="deviceModel"
-                    defaultValue={selected.details.model}
-                    maxLength={100}
-                  />
-                </label>
-                <label className={styles.field}>
-                  Photo HTTPS
-                  <input
-                    name="image"
-                    defaultValue={selected.details.imageUrl}
-                    type="url"
-                    pattern="https://.*"
-                  />
-                </label>
-                <label className={styles.field}>
-                  Caractéristiques
-                  <textarea
-                    name="specifications"
-                    defaultValue={selected.details.specifications}
-                    maxLength={2000}
-                  />
-                </label>
-                <label className={styles.field}>
-                  Garantie
-                  <textarea
-                    name="warranty"
-                    defaultValue={selected.details.warranty}
-                    maxLength={2000}
-                  />
-                </label>
-              </>
-            )}
-            {!selected && (
-              <>
-                <div className={styles.grid}>
-                  <label className={styles.field}>
-                    Type
-                    <select name="kind">
-                      <option value="phone">Téléphone</option>
-                      <option value="equipment">Équipement / accessoire</option>
-                      <option value="document">Document</option>
-                      <option value="vehicle">
-                        Véhicule (activité réelle de 9 mois exigée)
-                      </option>
-                    </select>
-                  </label>
-                  <label className={styles.field}>
-                    Code unique
-                    <input name="code" pattern="[a-z0-9-]{3,80}" required />
-                  </label>
-                </div>
-                <label className={styles.field}>
-                  Nom du produit
-                  <input name="name" required minLength={3} maxLength={160} />
-                </label>
-                <label className={styles.field}>
-                  Description
-                  <textarea
-                    name="description"
-                    required
-                    minLength={3}
-                    maxLength={4000}
-                  />
-                </label>
-                <div className={styles.grid}>
-                  <label className={styles.field}>
-                    Marque
-                    <input name="brand" maxLength={100} />
-                  </label>
-                  <label className={styles.field}>
-                    Modèle
-                    <input name="deviceModel" maxLength={100} />
-                  </label>
-                </div>
-                <label className={styles.field}>
-                  Photo publique HTTPS
-                  <input name="image" type="url" pattern="https://.*" />
-                </label>
-                <label className={styles.field}>
-                  Caractéristiques
-                  <textarea name="specifications" maxLength={2000} />
-                </label>
-                <label className={styles.field}>
-                  Garantie
-                  <textarea name="warranty" maxLength={2000} />
-                </label>
-                <div className={styles.grid}>
-                  {[
-                    ["supplier", "Fournisseur"],
-                    ["seller", "Vendeur"],
-                    ["creditor", "Financeur"],
-                  ].map(([name, label]) => (
-                    <label key={name} className={styles.field}>
-                      {label}
-                      <select name={name} required>
-                        <option value="">Choisir</option>
-                        {config.currentData?.parties
-                          .filter(
-                            (p) =>
-                              p.enabled &&
-                              (name !== "supplier" || p.supplier) &&
-                              (name !== "creditor" || p.funder),
-                          )
-                          .map((p) => (
-                            <option
-                              key={p.organizationId}
-                              value={p.organizationId}
-                            >
-                              {p.legalName}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                  ))}
-                </div>
-                <label className={styles.field}>
-                  Modèle de financement
-                  <select name="model">
-                    <option value="ZWANGA_DIRECT">Zwanga</option>
-                    <option value="PARTNER_DIRECT">Partenaire habilité</option>
-                  </select>
-                </label>
-                <label className={styles.field}>
-                  Conditions contractuelles
-                  <select name="policy" required>
-                    <option value="">Choisir une politique validée</option>
-                    {config.currentData?.policies.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.version} · acompte minimum{" "}
-                        {p.rules.minDepositBps / 100} % ·{" "}
-                        {p.rules.maxInstallments} échéances max
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className={styles.field}>
-                  Pièces et garanties (codes séparés par virgule)
-                  <input
-                    name="evidence"
-                    placeholder="piece-identite, garantie"
-                  />
-                </label>
-                <label className={styles.field}>
-                  Délai indicatif en jours
-                  <input
-                    name="days"
-                    type="number"
-                    defaultValue={1}
-                    min={0}
-                    max={365}
-                    required
-                  />
-                </label>
-              </>
-            )}
-            <label className={styles.field}>
-              Catégorie
-              <select
-                name="category"
-                defaultValue={selected?.categoryId ?? ""}
-                required
-              >
-                <option value="">Choisir</option>
-                {categories.currentData?.items
-                  .filter((c) => c.enabled)
-                  .map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
+        </div>
+      </header>
+
+      {accessError ? (
+        <p role="alert" className={styles.blocking}>
+          <AlertTriangle size={16} aria-hidden="true" />
+          {getApiErrorMessage(accessError, "Catalogue indisponible : une habilitation Zwanga Pro est nécessaire.")}
+        </p>
+      ) : null}
+
+      <div className={styles.summary}>
+        <div><span>Produits{paged ? " (cette page)" : ""}</span><strong>{items.length}</strong></div>
+        <div><span>Dans l’application</span><strong>{online}</strong></div>
+        <div><span>Masqués, à vérifier</span><strong>{items.length - online}</strong></div>
+        <div className={noStock ? styles.summaryWarning : undefined}><span>En vente sans stock</span><strong>{noStock}</strong></div>
+      </div>
+
+      <div className={shared.subTabs} role="tablist" aria-label="Catalogue">
+        <button type="button" role="tab" aria-selected={tab === "produits"} className={tab === "produits" ? shared.subTabActive : shared.subTab} onClick={() => setTab("produits")}>
+          Produits
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "categories"} className={tab === "categories" ? shared.subTabActive : shared.subTab} onClick={() => setTab("categories")}>
+          Catégories
+        </button>
+      </div>
+
+      {tab === "categories" ? (
+        <CategoryManager productCounts={productCounts} />
+      ) : (
+        <section className={shared.section}>
+          <div className={styles.filters}>
+            <label className={styles.searchField}>
+              <span className="sr-only">Rechercher un produit</span>
+              <Search size={16} aria-hidden="true" />
+              <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Nom, marque, modèle…" />
+            </label>
+            <div className={styles.chips} role="group" aria-label="Filtrer par statut">
+              {([
+                ["all", "Tous"],
+                ["online", "Dans l’application"],
+                ["hidden", "Masqués"],
+              ] as const).map(([value, label]) => (
+                <button key={value} type="button" className={styles.chip} aria-pressed={status === value} onClick={() => setStatus(value)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label className={styles.select}>
+              <span>Type</span>
+              <select value={kind} onChange={(event) => setKind(event.target.value as ProductKind | "")}>
+                <option value="">Tous les types</option>
+                {(Object.keys(PRODUCT_KIND) as ProductKind[]).map((item) => <option key={item} value={item}>{PRODUCT_KIND[item].label}</option>)}
               </select>
             </label>
-            <div className={styles.grid}>
-              <label className={styles.field}>
-                Coût d’acquisition en FC
-                <input
-                  value={cost}
-                  onChange={(e) => setCost(e.target.value)}
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-              <label className={styles.field}>
-                Frais en FC
-                <input
-                  value={expenses}
-                  onChange={(e) => setExpenses(e.target.value)}
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-              <label className={styles.field}>
-                Gain souhaité en FC
-                <input
-                  value={margin}
-                  onChange={(e) => setMargin(e.target.value)}
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-              <label className={styles.field}>
-                Marge minimale comptant en FC
-                <input
-                  name="minimumMargin"
-                  defaultValue={
-                    selected?.commerce
-                      ? fc(selected.commerce.minimumMarginMinor)
-                      : 0
-                  }
-                  inputMode="decimal"
-                  required
-                />
-              </label>
-            </div>
-            <p>
-              Total crédit :{" "}
-              <strong>
-                {Number.isFinite(total) ? total.toLocaleString("fr-FR") : "—"}{" "}
-                FC
-              </strong>{" "}
-              · Comptant (80 %) :{" "}
-              <strong>{cash.toLocaleString("fr-FR")} FC</strong>. Le serveur
-              contrôle le calcul et refuse une vente sous le seuil de marge.
-            </p>
-            <label className={styles.field}>
-              Acompte en FC (0 = première échéance avant remise)
-              <input
-                name="deposit"
-                defaultValue={
-                  selected?.commerce ? fc(selected.commerce.depositMinor) : 0
-                }
-                inputMode="decimal"
-                required
-              />
+            <label className={styles.select}>
+              <span>Catégorie</span>
+              <select value={category} onChange={(event) => setCategory(event.target.value)}>
+                <option value="">Toutes</option>
+                {(categories.currentData?.items ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
             </label>
-            <h3>Formules proposées</h3>
-            {plans.map((plan, index) => (
-              <div key={index} className={styles.headerActions}>
-                <label>
-                  Code{" "}
-                  <input
-                    aria-label={`Code formule ${index + 1}`}
-                    value={plan.id}
-                    pattern="[a-z0-9-]{1,40}"
-                    required
-                    onChange={(e) =>
-                      setPlans(
-                        plans.map((p, i) =>
-                          i === index ? { ...p, id: e.target.value } : p,
-                        ),
-                      )
-                    }
-                  />
-                </label>
-                <label>
-                  Nombre{" "}
-                  <input
-                    aria-label={`Nombre formule ${index + 1}`}
-                    type="number"
-                    min={1}
-                    max={120}
-                    value={plan.count}
-                    onChange={(e) =>
-                      setPlans(
-                        plans.map((p, i) =>
-                          i === index
-                            ? { ...p, count: Number(e.target.value) }
-                            : p,
-                        ),
-                      )
-                    }
-                  />
-                </label>
-                <select
-                  aria-label={`Période formule ${index + 1}`}
-                  value={plan.period}
-                  onChange={(e) =>
-                    setPlans(
-                      plans.map((p, i) =>
-                        i === index
-                          ? { ...p, period: e.target.value as "week" | "month" }
-                          : p,
-                      ),
-                    )
-                  }
-                >
-                  <option value="week">Semaines</option>
-                  <option value="month">Mois</option>
-                </select>
-                <button
-                  type="button"
-                  disabled={plans.length === 1}
-                  onClick={() => setPlans(plans.filter((_, i) => i !== index))}
-                >
-                  Retirer
-                </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              className={shared.secondaryButton}
-              disabled={plans.length >= 12}
-              onClick={() =>
-                setPlans([
-                  ...plans,
-                  {
-                    id: `formule-${plans.length + 1}`,
-                    count: 4,
-                    period: "week",
-                  },
-                ])
-              }
-            >
-              Ajouter une formule
-            </button>
-            <p>
-              Remise anticipée : 10 % du solde, non cumulable avec le comptant.
-              Modifier les tarifs désactive le produit jusqu’au prochain
-              contrôle.
-            </p>
-            <button className={shared.primaryButton} type="submit">
-              {busy ? "Enregistrement…" : "Enregistrer pour contrôle"}
-            </button>
-          </fieldset>
-        </form>
-        <p role="status">{message}</p>
-      </section>
-      <section className={shared.section}>
-        <h2>Catégories</h2>
-        {categories.currentData?.items.map((category) => (
-          <p key={category.id}>
-            {category.name} · {category.enabled ? "Visible" : "Masquée"}{" "}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={async () => {
-                if (lock.current) return;
-                lock.current = true;
-                setBusy(true);
-                try {
-                  await saveCategory({
-                    code: category.code,
-                    name: category.name,
-                    kind: category.kind,
-                    enabled: !category.enabled,
-                    mutationId: crypto.randomUUID(),
-                  }).unwrap();
-                  setMessage("Visibilité de la catégorie mise à jour.");
-                } catch (e) {
-                  setMessage(getApiErrorMessage(e, "Modification refusée."));
-                } finally {
-                  lock.current = false;
-                  setBusy(false);
-                }
-              }}
-            >
-              {category.enabled ? "Masquer" : "Afficher"}
-            </button>
-          </p>
-        ))}
-        <form
-          className={styles.form}
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (lock.current) return;
-            const f = new FormData(e.currentTarget);
-            lock.current = true;
-            setBusy(true);
-            try {
-              await saveCategory({
-                mutationId: crypto.randomUUID(),
-                code: String(f.get("code")),
-                name: String(f.get("name")),
-                kind: String(f.get("kind")),
-                enabled: true,
-              }).unwrap();
-              setMessage("Catégorie enregistrée.");
-            } catch (e) {
-              setMessage(getApiErrorMessage(e, "Catégorie refusée."));
-            } finally {
-              lock.current = false;
-              setBusy(false);
-            }
-          }}
-        >
-          <label className={styles.field}>
-            Code (réutiliser pour renommer)
-            <input name="code" required pattern="[a-z0-9-]{3,60}" />
-          </label>
-          <label className={styles.field}>
-            Nom
-            <input name="name" required minLength={2} maxLength={80} />
-          </label>
-          <label className={styles.field}>
-            Famille
-            <select name="kind">
-              <option value="equipment">Conducteur / livreur</option>
-              <option value="phone">Téléphone</option>
-              <option value="accessories">Accessoires</option>
-              <option value="document">Document</option>
-              <option value="vehicle">Véhicule</option>
-            </select>
-          </label>
-          <button disabled={busy} className={shared.secondaryButton}>
-            Enregistrer la catégorie
-          </button>
-        </form>
-      </section>
+          </div>
+          {filtered && paged ? <p className={styles.note}>Les filtres portent sur la page affichée (25 produits au plus).</p> : null}
+
+          {products.isLoading ? (
+            <div className={styles.grid}>
+              {[0, 1, 2].map((index) => <Skeleton key={index} height={320} radius="var(--radius-lg)" />)}
+            </div>
+          ) : !items.length ? (
+            <div className={styles.emptyState}>
+              <Store size={32} aria-hidden="true" />
+              <strong>Le catalogue est vide</strong>
+              <p>Créez un premier produit : il restera masqué jusqu’à ce que vous le proposiez.</p>
+              <button type="button" className={shared.primaryButton} onClick={() => setEditing(null)}>
+                <Plus size={16} aria-hidden="true" />
+                Nouveau produit
+              </button>
+            </div>
+          ) : !visible.length ? (
+            <p className={styles.empty}>Aucun produit ne correspond à ces filtres.</p>
+          ) : (
+            <ul className={styles.grid} aria-busy={products.isFetching}>
+              {visible.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  categoryName={product.categoryId ? categoryName.get(product.categoryId) : undefined}
+                  busy={enableState.isLoading}
+                  onEdit={() => setEditing(product)}
+                  onToggle={() => void toggle(product)}
+                />
+              ))}
+            </ul>
+          )}
+
+          {paged ? (
+            <div className={shared.pagination}>
+              <button type="button" className={shared.secondaryButton} disabled={!after || products.isFetching} onClick={() => setAfter(undefined)}>
+                Première page
+              </button>
+              <button
+                type="button"
+                className={shared.secondaryButton}
+                disabled={!products.currentData?.nextCursor || products.isFetching}
+                onClick={() => setAfter(products.currentData?.nextCursor ?? undefined)}
+              >
+                Page suivante
+              </button>
+            </div>
+          ) : null}
+        </section>
+      )}
+
+      {editing !== false ? <ProductEditor key={editing?.id ?? "new"} product={editing} onClose={() => setEditing(false)} /> : null}
     </div>
+  );
+}
+
+function ProductCard({
+  product,
+  categoryName,
+  busy,
+  onEdit,
+  onToggle,
+}: {
+  product: CatalogueProduct;
+  categoryName?: string;
+  busy: boolean;
+  onEdit: () => void;
+  onToggle: () => void;
+}) {
+  const [broken, setBroken] = useState(false);
+  const productKind = PRODUCT_KIND[product.kind as ProductKind];
+  const Icon = KIND_ICON[product.kind as ProductKind] ?? Package;
+  const prices = savedPrices(product.commerce);
+  const stockless = product.kind !== "document" && !product.availableStock;
+  return (
+    <li className={styles.card}>
+      <div className={styles.media}>
+        {product.details.imageUrl && !broken ? (
+          // Photo hébergée chez un tiers : affichage direct, sans optimisation Next.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={product.details.imageUrl} alt="" onError={() => setBroken(true)} />
+        ) : (
+          <Icon size={36} aria-hidden="true" />
+        )}
+        <span className={`${shared.badge} ${product.enabled ? shared.badgeSuccess : shared.badgeWarning} ${styles.status}`}>
+          {product.enabled ? "Dans l’application" : "Masqué"}
+        </span>
+      </div>
+      <div className={styles.cardBody}>
+        <div>
+          <h3>{product.name}</h3>
+          <p className={styles.muted}>
+            {[product.details.brand, product.details.model].filter(Boolean).join(" · ") || productKind?.label || product.kind}
+          </p>
+        </div>
+        <div className={styles.tags}>
+          <span className={shared.badge}>{productKind?.label ?? product.kind}</span>
+          {categoryName ? <span className={shared.badge}>{categoryName}</span> : <span className={`${shared.badge} ${shared.badgeWarning}`}>Sans catégorie</span>}
+        </div>
+        {prices ? (
+          <div className={styles.prices}>
+            <div>
+              <span>À crédit</span>
+              <strong>{formatFc(prices.creditTotalMinor.toString())}</strong>
+            </div>
+            <div>
+              <span>Comptant</span>
+              <strong>{formatFc(prices.cashTotalMinor.toString())}</strong>
+            </div>
+          </div>
+        ) : (
+          <p className={styles.missing}>
+            <AlertTriangle size={14} aria-hidden="true" /> Prix et formules à définir
+          </p>
+        )}
+        {product.commerce?.plans.length ? (
+          <p className={styles.planList}>
+            {product.commerce.plans
+              .map((plan) => `${plan.count} ${plan.count > 1 ? PERIOD_LABEL[plan.period].many : PERIOD_LABEL[plan.period].one}`)
+              .join(" · ")}
+            {Number(product.commerce.depositMinor) > 0 ? ` · acompte ${formatFc(product.commerce.depositMinor)}` : ""}
+          </p>
+        ) : null}
+        <p className={stockless && product.enabled ? styles.missing : styles.muted}>
+          {product.kind === "document"
+            ? "Démarche : sans stock"
+            : `${product.availableStock ?? 0} en stock${stockless && product.enabled ? " : impossible à livrer" : ""}`}
+        </p>
+      </div>
+      <div className={styles.cardActions}>
+        <button type="button" className={shared.secondaryButton} onClick={onEdit}>
+          <Pencil size={14} aria-hidden="true" />
+          Modifier
+        </button>
+        <button type="button" className={product.enabled ? shared.dangerButton : shared.primaryButton} disabled={busy} onClick={onToggle}>
+          {product.enabled ? "Retirer" : "Proposer"}
+        </button>
+      </div>
+    </li>
   );
 }

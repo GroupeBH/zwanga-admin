@@ -151,7 +151,7 @@ export default function ProServicesPage() {
       <section className={shared.section}>
         <div className={shared.sectionHeader}>
           <div>
-            <h2>Zwanga Services</h2>
+            <h1>Démarches et documents</h1>
             <p className={shared.filterSummary}>
               {rows.length} demande{rows.length > 1 ? "s" : ""} affichée
               {rows.length > 1 ? "s" : ""}

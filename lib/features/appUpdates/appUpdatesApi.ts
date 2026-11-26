@@ -13,7 +13,18 @@ export interface AppRelease {
   source?: 'manual' | 'store';
   comparison?: 'version_build' | 'native_build';
 }
-export type ReleaseInput = Pick<AppRelease, "platform" | "version" | "build" | "notes"> & {
+/** Compteurs renvoyés par PostgreSQL sous forme de chaînes. */
+export interface UpdateCampaignSummary {
+  id: string;
+  releaseId?: string;
+  title: string;
+  body?: string;
+  active: boolean;
+  createdAt?: string;
+  queued: string;
+  sent: string;
+}
+export type ReleaseInput =Pick<AppRelease, "platform" | "version" | "build" | "notes"> & {
   storeAvailabilityConfirmed: true;
 };
 const api = baseApi.injectEndpoints({
@@ -29,7 +40,7 @@ const api = baseApi.injectEndpoints({
       query: (id) => `/app-updates/campaigns/preview/${encodeURIComponent(id)}`,
       providesTags: ["AppUpdates"],
     }),
-    getUpdateCampaigns: builder.query<{ id: string; title: string; active: boolean; queued: string; sent: string }[], void>({
+    getUpdateCampaigns: builder.query<UpdateCampaignSummary[], void>({
       query: () => "/app-updates/campaigns", providesTags: ["AppUpdates"],
     }),
     createUpdateCampaign: builder.mutation<{ id: string; queued: boolean; dispatch?: UpdateDispatchResult }, { id: string; releaseId: string; title: string; body: string }>({

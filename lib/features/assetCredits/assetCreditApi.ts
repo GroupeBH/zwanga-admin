@@ -35,6 +35,8 @@ export interface AssetCredit {
   installmentPeriod?: 'week' | 'month' | null;
   minimumDueMinor?: number;
   installments?: { ordinal: number; dueAt: string | null; amountMinor: number; remainingMinor: number }[];
+  /** Première échéance datée non couverte (liste admin) : la plus ancienne en retard s'il y en a une. */
+  nextInstallment?: { ordinal: number; dueAt: string | null; amountMinor: number; remainingMinor: number } | null;
   paidMinor: string;
   /** Part non prélevée après un trajet cash : comprise dans le restant, due par le conducteur. */
   dueMinor: string;

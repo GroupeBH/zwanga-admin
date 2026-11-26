@@ -25,6 +25,7 @@ import {
   Star,
   Smartphone,
   Store,
+  Tags,
   Truck,
   UserPlus,
   UserRound,
@@ -93,8 +94,17 @@ export const navGroups: readonly NavGroup[] = [
       { label: "Paiements", href: "/payments", icon: BadgeDollarSign, keywords: "transactions mobile money retraits" },
       { label: "Jetons", href: "/tokens", icon: Coins, keywords: "wallet portefeuille" },
       { label: "Abonnements", href: "/subscriptions", icon: Crown, badgeKey: "subscriptions", keywords: "conducteur financement" },
-      { label: "Zwanga Services", href: "/pro-services", icon: Briefcase, keywords: "devis démarches" },
-      { label: "Crédit matériel", href: "/asset-credits", icon: HandCoins, keywords: "téléphone crédit financement remboursement conducteurs" },
+    ],
+  },
+  {
+    /* Intitulé de rubrique : chaque service a sa propre entrée. */
+    label: "Zwanga Services",
+    items: [
+      { label: "Équipements", href: "/zwanga-services/equipements", icon: Smartphone, keywords: "téléphone casque traceur gps matériel livraison crédit matériel financement" },
+      { label: "Véhicules à crédit", href: "/zwanga-services/vehicules", icon: CarFront, keywords: "voiture moto tricycle financement véhicule" },
+      { label: "Gestion du crédit", href: "/zwanga-services/credits", icon: HandCoins, keywords: "échéancier échéances impayés retard recouvrement débiteurs relance rééchelonnement remboursement zwanga pro" },
+      { label: "Démarches et documents", href: "/pro-services", icon: Briefcase, keywords: "devis démarches documents dossiers zwanga services" },
+      { label: "Catalogue et tarifs", href: "/zwanga-pro/catalogue", icon: Tags, keywords: "produits prix stock offres catalogue" },
     ],
   },
   {

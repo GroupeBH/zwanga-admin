@@ -11,6 +11,7 @@
 table.table { min-width: 560px; }
 .notes { max-width: 320px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.86rem; }
 .dueSmall { display: block; margin-top: 3px; color: var(--color-warning, #b45309); font-size: 0.76rem; }
+.lateNotice { margin: 0; padding: 12px 14px; border: 1px solid rgba(245, 197, 66, 0.3); border-radius: var(--radius-md); background: rgba(245, 197, 66, 0.08); color: var(--color-warning); font-size: 0.9rem; }
 
 .progress { display: flex; flex-direction: column; gap: 8px; }
 .progress p { margin: 0; font-size: 0.88rem; }

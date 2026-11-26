@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import type { User } from "@/lib/features/admin/types";
 import type { AdminFinanceUser } from "@/lib/features/finance/types";
 import { useAdjustAdminWalletMutation } from "@/lib/features/finance/financeApi";
+import { financeLabel } from "@/lib/features/finance/format";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
 import { isAdminRole } from "@/lib/features/auth/adminRoles";
 import {
@@ -20,6 +21,7 @@ import { getApiErrorMessage, getApiErrorStatus } from "@/lib/utils/apiErrors";
 import UserSearchField from "@/app/components/admin/UserSearchField";
 import shared from "../styles/page.module.css";
 import styles from "./UserFinancialActions.module.css";
+import detailStyles from "./UserDetails.module.css";
 
 import { confirmAction } from "@/app/components/ui/Feedback";
 
@@ -35,7 +37,14 @@ const date = (value: string) =>
 const definitiveRejection = (error: unknown) =>
   [400, 403, 404, 409, 422].includes(Number(getApiErrorStatus(error)));
 
-export default function UserFinancialActions({ user }: { user: User }) {
+export default function UserFinancialActions({
+  user,
+  view,
+}: {
+  user: User;
+  /** Portefeuille de jetons ou parrainage : chaque rubrique a son onglet. */
+  view: "wallet" | "referral";
+}) {
   const summary = useGetUserFinancialSummaryQuery(user.id);
   const profile = useGetCurrentUserProfileQuery();
   const canManage = isAdminRole(profile.data?.user.role);
@@ -63,6 +72,8 @@ export default function UserFinancialActions({ user }: { user: User }) {
   const [filleulPending, setFilleulPending] = useState(false);
   const [filleulFailure, setFilleulFailure] = useState("");
   const filleulBusy = useRef(false);
+  const [referrerFormOpen, setReferrerFormOpen] = useState(false);
+  const [filleulFormOpen, setFilleulFormOpen] = useState(false);
   useEffect(() => {
     if (!storageKey) return;
     try {
@@ -178,6 +189,7 @@ export default function UserFinancialActions({ user }: { user: User }) {
       setReferralPending(false);
       setSelected(null);
       setReferralReason("");
+      setReferrerFormOpen(false);
       setNotice(
         result.newlyAttached
           ? `Parrain rattaché. Bonus crédité au parrain : ${tokens(result.attributionBonusTokens)}.`
@@ -227,6 +239,7 @@ export default function UserFinancialActions({ user }: { user: User }) {
       setFilleulPending(false);
       setFilleulSelected(null);
       setFilleulReason("");
+      setFilleulFormOpen(false);
       setNotice(
         result.newlyAttached
           ? `${name(filleulSelected)} est rattaché. Bonus crédité au parrain : ${tokens(result.attributionBonusTokens)}.`
@@ -247,9 +260,9 @@ export default function UserFinancialActions({ user }: { user: User }) {
 
   if (summary.isLoading && !summary.data)
     return (
-      <section className={shared.section}>
-        <h2>Jetons et parrainage</h2>
-        <p>Chargement des soldes…</p>
+      <section className={shared.section} role="status">
+        <h2>{view === "wallet" ? "Portefeuille de jetons" : "Parrainage"}</h2>
+        <p className={shared.mutedText}>Chargement…</p>
       </section>
     );
   const wallet = summary.data?.wallet;
@@ -261,30 +274,45 @@ export default function UserFinancialActions({ user }: { user: User }) {
       reason,
       wallet?.balance ?? Number.POSITIVE_INFINITY,
     );
-  return (
-    <>
+  const loadError = summary.error ? (
+    <div role="alert" className={styles.error}>
+      <p>
+        {getApiErrorMessage(
+          summary.error,
+          "Impossible de charger les informations financières.",
+        )}
+      </p>
+      <button
+        type="button"
+        className={shared.secondaryButton}
+        onClick={() => summary.refetch()}
+      >
+        Réessayer
+      </button>
+    </div>
+  ) : null;
+  const noticeBlock = notice ? (
+    <p role="status" className={styles.message}>
+      {notice}
+    </p>
+  ) : null;
+
+  if (view === "wallet")
+    return (
       <section className={shared.section} aria-labelledby="user-wallet-heading">
         <div className={styles.header}>
           <div>
             <h2 id="user-wallet-heading">Portefeuille de jetons</h2>
-            {wallet ? (
-              <>
-                <p className={styles.balance}>{tokens(wallet.balance)}</p>
-                <p className={styles.muted}>
-                  Dont {tokens(wallet.account?.withdrawableBalance ?? 0)}{" "}
-                  retirables ·{" "}
-                  {tokens(wallet.account?.reservedWithdrawalBalance ?? 0)}{" "}
-                  réservés pour un retrait.
-                </p>
-              </>
-            ) : (
-              <p className={styles.muted}>Solde non chargé.</p>
-            )}
+            <p className={styles.muted}>
+              Les jetons servent à payer dans l’application. Une partie peut
+              être convertie en argent par l’utilisateur.
+            </p>
           </div>
           {canManage && !direction && (
             <div className={styles.actions}>
               <button
-                className={styles.button}
+                type="button"
+                className={shared.primaryButton}
                 onClick={() => {
                   setDirection("credit");
                   setFailure("");
@@ -293,7 +321,8 @@ export default function UserFinancialActions({ user }: { user: User }) {
                 Ajouter des jetons
               </button>
               <button
-                className={styles.danger}
+                type="button"
+                className={shared.dangerButton}
                 disabled={!!wallet && wallet.balance <= 0}
                 onClick={() => {
                   setDirection("debit");
@@ -305,29 +334,30 @@ export default function UserFinancialActions({ user }: { user: User }) {
             </div>
           )}
         </div>
+        {wallet ? (
+          <div className={styles.balances}>
+            <div className={styles.balanceCard}>
+              <span>Solde total</span>
+              <strong className={styles.balance}>{tokens(wallet.balance)}</strong>
+            </div>
+            <div className={styles.balanceCard}>
+              <span>Convertible en argent</span>
+              <strong>{tokens(wallet.account?.withdrawableBalance ?? 0)}</strong>
+            </div>
+            <div className={styles.balanceCard}>
+              <span>Bloqué pour un retrait en cours</span>
+              <strong>{tokens(wallet.account?.reservedWithdrawalBalance ?? 0)}</strong>
+            </div>
+          </div>
+        ) : (
+          !summary.error && <p className={styles.muted}>Solde non chargé.</p>
+        )}
         {!canManage && (
           <p className={styles.muted}>
-            Les ajustements de jetons et les rattachements de filleuls sont
-            réservés aux administrateurs.
+            Seuls les administrateurs peuvent ajouter ou retirer des jetons.
           </p>
         )}
-        {summary.error && (
-          <div role="alert" className={styles.error}>
-            <p>
-              {getApiErrorMessage(
-                summary.error,
-                "Impossible de charger les informations financières.",
-              )}
-            </p>
-            <button
-              type="button"
-              className={styles.secondary}
-              onClick={() => summary.refetch()}
-            >
-              Réessayer
-            </button>
-          </div>
-        )}
+        {loadError}
         {wallet?.account?.withdrawalsBlocked && (
           <p role="alert" className={styles.message}>
             Ce portefeuille est en vérification : l’utilisateur ne peut pas
@@ -335,11 +365,7 @@ export default function UserFinancialActions({ user }: { user: User }) {
             même en enlever.
           </p>
         )}
-        {notice && (
-          <p role="status" className={styles.message}>
-            {notice}
-          </p>
-        )}
+        {noticeBlock}
         {direction && canManage && (
           <form className={styles.form} onSubmit={submitAdjustment}>
             <h3>
@@ -350,8 +376,8 @@ export default function UserFinancialActions({ user }: { user: User }) {
             </h3>
             <p className={styles.muted}>
               {direction === "credit"
-                ? "Les jetons ajoutés manuellement sont utilisables dans l’application, mais ne sont pas retirables en argent."
-                : "Le retrait est définitif après confirmation. Il ne peut pas dépasser le solde disponible ni toucher les jetons déjà réservés. Il reste possible même si l’utilisateur ne peut plus convertir ses jetons en argent."}
+                ? "Les jetons ajoutés manuellement sont utilisables dans l’application, mais ne sont pas convertibles en argent."
+                : "Le retrait est définitif après confirmation. Il ne peut pas dépasser le solde disponible ni toucher les jetons bloqués pour un retrait. Il reste possible même si l’utilisateur ne peut plus convertir ses jetons en argent."}
             </p>
             {pending && (
               <p className={styles.message}>
@@ -373,7 +399,7 @@ export default function UserFinancialActions({ user }: { user: User }) {
               />
             </label>
             <label className={styles.field}>
-              Motif obligatoire
+              Motif (obligatoire, 10 caractères minimum)
               <textarea
                 minLength={10}
                 maxLength={400}
@@ -393,7 +419,7 @@ export default function UserFinancialActions({ user }: { user: User }) {
             <div className={styles.actions}>
               <button
                 className={
-                  direction === "debit" ? styles.danger : styles.button
+                  direction === "debit" ? shared.dangerButton : shared.primaryButton
                 }
                 disabled={!!invalid || adjustmentState.isLoading || !storageKey}
               >
@@ -401,12 +427,14 @@ export default function UserFinancialActions({ user }: { user: User }) {
                   ? "Enregistrement…"
                   : pending
                     ? "Vérifier / réessayer la même opération"
-                    : "Confirmer l’ajustement"}
+                    : direction === "debit"
+                      ? "Retirer les jetons"
+                      : "Ajouter les jetons"}
               </button>
               {!pending && (
                 <button
                   type="button"
-                  className={styles.secondary}
+                  className={shared.secondaryButton}
                   onClick={() => {
                     setDirection(null);
                     setAmount("");
@@ -427,54 +455,67 @@ export default function UserFinancialActions({ user }: { user: User }) {
               <thead>
                 <tr>
                   <th>Date</th>
+                  <th>Opération</th>
                   <th>Mouvement</th>
                   <th>Solde après</th>
-                  <th>Motif / opération</th>
                 </tr>
               </thead>
               <tbody>
                 {wallet.entries.map((entry) => (
                   <tr key={entry.id}>
                     <td>{date(entry.createdAt)}</td>
-                    <td>
+                    <td>{entry.description || financeLabel(entry.type)}</td>
+                    <td
+                      className={
+                        entry.amount > 0 ? detailStyles.credit : detailStyles.debit
+                      }
+                    >
                       {entry.amount > 0 ? "+" : ""}
                       {tokens(entry.amount)}
                     </td>
                     <td>{tokens(entry.balanceAfter)}</td>
-                    <td>{entry.description ?? entry.type}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
             <p className={styles.muted}>
               Les 20 derniers mouvements sont affichés. L’historique complet
-              reste disponible dans la rubrique Jetons.
+              reste disponible dans la rubrique Jetons du menu.
             </p>
           </div>
         ) : wallet ? (
           <p className={styles.muted}>Aucun mouvement enregistré.</p>
         ) : null}
       </section>
-      <section
-        className={shared.section}
-        aria-labelledby="user-referrer-heading"
-      >
+    );
+
+  const canAttachReferrer = canManage && referral?.canAttach !== false;
+  const showReferrerForm = canAttachReferrer && (referrerFormOpen || referralPending);
+  const showFilleulForm = canManage && (filleulFormOpen || filleulPending);
+  return (
+    <section className={shared.section} aria-labelledby="user-referrer-heading">
+      <div>
         <h2 id="user-referrer-heading">Parrainage</h2>
         <p className={styles.muted}>
-          Depuis cette fiche, ce compte peut devenir le parrain d’autres
-          utilisateurs. Le rattachement ne déplace pas leurs jetons et ne crée
-          aucune commission sur leurs anciens paiements.
+          Rattacher quelqu’un à un parrain ne déplace pas ses jetons et ne crée
+          aucune commission sur ses anciens paiements.
         </p>
+      </div>
+      {loadError}
+      {noticeBlock}
+
+      <div className={styles.referrerCard}>
+        <span className={styles.cardLabel}>Parrain de {name(user)}</span>
         {referral?.referrer ? (
           <p>
-            Parrain :{" "}
-            <a href={`/users?fiche=${encodeURIComponent(referral.referrer.id)}`}>
+            <a
+              className={shared.textLink}
+              href={`/users?fiche=${encodeURIComponent(referral.referrer.id)}`}
+            >
               {name(referral.referrer)}
             </a>{" "}
             · {referral.referrer.phone ?? referral.referrer.email}
-            {referral.referredAt && (
-              <> · depuis le {date(referral.referredAt)}</>
-            )}
+            {referral.referredAt && <> · depuis le {date(referral.referredAt)}</>}
           </p>
         ) : summary.error ? (
           <p className={styles.muted}>
@@ -482,45 +523,59 @@ export default function UserFinancialActions({ user }: { user: User }) {
             proposé : le serveur le refuse si un parrain existe déjà.
           </p>
         ) : (
-          <p>Aucun parrain rattaché.</p>
+          <p>Aucun parrain.</p>
         )}
-        {canManage && referral?.canAttach !== false && (
-          <form className={styles.form} onSubmit={submitReferral}>
-            <h3>Rattacher ce filleul à un parrain</h3>
-            <UserSearchField
-              label="Rechercher le parrain"
-              selected={selected}
-              onSelect={setSelected}
-              excludeId={user.id}
-              disabled={referralPending}
-            />
-            <label className={styles.field}>
-              Motif du rattachement
-              <textarea
-                minLength={10}
-                maxLength={300}
-                required
-                disabled={referralPending}
-                value={referralReason}
-                onChange={(event) => setReferralReason(event.target.value)}
-              />
-            </label>
-            <p className={styles.muted}>
-              Le bonus de rattachement habituel sera crédité au parrain une
-              seule fois. Un parrain existant ne peut pas être remplacé.
-            </p>
-            {referralPending && !attachmentState.isLoading && (
-              <p className={styles.message}>
-                Résultat à confirmer : réessayez le même rattachement.
-              </p>
-            )}
-            {referralFailure && (
-              <p role="alert" className={styles.error}>
-                {referralFailure}
-              </p>
-            )}
+        {canAttachReferrer && !showReferrerForm && !referral?.referrer && (
+          <div className={styles.actions}>
             <button
-              className={styles.button}
+              type="button"
+              className={shared.secondaryButton}
+              onClick={() => setReferrerFormOpen(true)}
+            >
+              Rattacher à un parrain
+            </button>
+          </div>
+        )}
+      </div>
+
+      {showReferrerForm && (
+        <form className={styles.form} onSubmit={submitReferral}>
+          <h3>Rattacher {name(user)} à un parrain</h3>
+          <UserSearchField
+            label="Rechercher le parrain"
+            selected={selected}
+            onSelect={setSelected}
+            excludeId={user.id}
+            disabled={referralPending}
+          />
+          <label className={styles.field}>
+            Motif du rattachement (10 caractères minimum)
+            <textarea
+              minLength={10}
+              maxLength={300}
+              required
+              disabled={referralPending}
+              value={referralReason}
+              onChange={(event) => setReferralReason(event.target.value)}
+            />
+          </label>
+          <p className={styles.muted}>
+            Le bonus de rattachement habituel sera crédité au parrain une
+            seule fois. Un parrain ne peut plus être remplacé ensuite.
+          </p>
+          {referralPending && !attachmentState.isLoading && (
+            <p className={styles.message}>
+              Résultat à confirmer : réessayez le même rattachement.
+            </p>
+          )}
+          {referralFailure && (
+            <p role="alert" className={styles.error}>
+              {referralFailure}
+            </p>
+          )}
+          <div className={styles.actions}>
+            <button
+              className={shared.primaryButton}
               disabled={
                 !selected ||
                 referralReason.trim().length < 10 ||
@@ -533,68 +588,80 @@ export default function UserFinancialActions({ user }: { user: User }) {
                   ? "Vérifier / réessayer le rattachement"
                   : "Confirmer le parrain"}
             </button>
-          </form>
-        )}
-        <h3>Filleuls</h3>
-        {referral?.filleuls?.length ? (
-          <ul className={styles.filleuls}>
-            {referral.filleuls.map((item) => (
-              <li key={item.user.id}>
-                <a href={`/users?fiche=${encodeURIComponent(item.user.id)}`}>
-                  {name(item.user)}
-                </a>
-                <small>
-                  {item.user.phone ?? item.user.email}
-                  {item.referredAt && <> · depuis le {date(item.referredAt)}</>}
-                </small>
-              </li>
-            ))}
-          </ul>
-        ) : summary.error ? (
-          <p className={styles.muted}>
-            Les filleuls déjà rattachés n’ont pas pu être chargés.
-          </p>
-        ) : (
-          <p className={styles.muted}>Aucun filleul rattaché.</p>
-        )}
-        {canManage && (
-          <form className={styles.form} onSubmit={submitFilleul}>
-            <h3>Joindre un filleul</h3>
-            <UserSearchField
-              label="Rechercher le filleul"
-              selected={filleulSelected}
-              onSelect={setFilleulSelected}
-              excludeId={user.id}
+            {!referralPending && (
+              <button
+                type="button"
+                className={shared.secondaryButton}
+                onClick={() => {
+                  setReferrerFormOpen(false);
+                  setSelected(null);
+                  setReferralReason("");
+                  setReferralFailure("");
+                }}
+              >
+                Annuler
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+
+      {canManage && !showFilleulForm && (
+        <div className={styles.actions}>
+          <button
+            type="button"
+            className={shared.primaryButton}
+            onClick={() => setFilleulFormOpen(true)}
+          >
+            Ajouter un filleul
+          </button>
+        </div>
+      )}
+      {!canManage && (
+        <p className={styles.muted}>
+          Seuls les administrateurs peuvent rattacher un parrain ou un filleul.
+        </p>
+      )}
+
+      {showFilleulForm && (
+        <form className={styles.form} onSubmit={submitFilleul}>
+          <h3>Ajouter un filleul à {name(user)}</h3>
+          <UserSearchField
+            label="Rechercher le filleul"
+            selected={filleulSelected}
+            onSelect={setFilleulSelected}
+            excludeId={user.id}
+            disabled={filleulPending}
+          />
+          <label className={styles.field}>
+            Motif du rattachement (10 caractères minimum)
+            <textarea
+              minLength={10}
+              maxLength={300}
+              required
               disabled={filleulPending}
+              value={filleulReason}
+              onChange={(event) => setFilleulReason(event.target.value)}
             />
-            <label className={styles.field}>
-              Motif du rattachement
-              <textarea
-                minLength={10}
-                maxLength={300}
-                required
-                disabled={filleulPending}
-                value={filleulReason}
-                onChange={(event) => setFilleulReason(event.target.value)}
-              />
-            </label>
-            <p className={styles.muted}>
-              {name(user)} devient le parrain. Le bonus habituel lui est crédité
-              une seule fois. Un filleul qui a déjà un parrain ne peut pas être
-              déplacé.
+          </label>
+          <p className={styles.muted}>
+            {name(user)} devient le parrain. Le bonus habituel lui est crédité
+            une seule fois. Un filleul qui a déjà un parrain ne peut pas être
+            déplacé.
+          </p>
+          {filleulPending && !attachmentState.isLoading && (
+            <p className={styles.message}>
+              Résultat à confirmer : réessayez le même rattachement.
             </p>
-            {filleulPending && !attachmentState.isLoading && (
-              <p className={styles.message}>
-                Résultat à confirmer : réessayez le même rattachement.
-              </p>
-            )}
-            {filleulFailure && (
-              <p role="alert" className={styles.error}>
-                {filleulFailure}
-              </p>
-            )}
+          )}
+          {filleulFailure && (
+            <p role="alert" className={styles.error}>
+              {filleulFailure}
+            </p>
+          )}
+          <div className={styles.actions}>
             <button
-              className={styles.button}
+              className={shared.primaryButton}
               disabled={
                 !filleulSelected ||
                 filleulReason.trim().length < 10 ||
@@ -607,9 +674,23 @@ export default function UserFinancialActions({ user }: { user: User }) {
                   ? "Vérifier / réessayer le rattachement"
                   : "Confirmer le filleul"}
             </button>
-          </form>
-        )}
-      </section>
-    </>
+            {!filleulPending && (
+              <button
+                type="button"
+                className={shared.secondaryButton}
+                onClick={() => {
+                  setFilleulFormOpen(false);
+                  setFilleulSelected(null);
+                  setFilleulReason("");
+                  setFilleulFailure("");
+                }}
+              >
+                Annuler
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+    </section>
   );
 }

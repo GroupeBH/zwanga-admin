@@ -36,13 +36,12 @@ test('user details request the summary and each history uses its bounded endpoin
 test('history controls use server totals, preserve cursors, and expose retry without a full-history fallback', () => {
   let state, args, retried = 0;
   let query = { currentData: { data: [{ id: 'row-1' }], total: 501, nextCursor: 'next' }, isFetching: false };
-  const History = load('app/(admin)/users/UserDetails.tsx', {
+  const History = load('app/(admin)/users/UserActivity.tsx', {
     react: { useState(initial) { state ??= initial; return [state, next => { state = typeof next === 'function' ? next(state) : next; }]; } },
-    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'fragment' },
     '@/lib/features/users/usersApi': { useGetUserHistoryQuery(value) { args = value; return { ...query, refetch() { retried++; } }; } },
-    '@/lib/features/admin/types': {}, './UserFinancialActions': {}, './UserKycDecision': {}, './UserPhoneVerification': {},
-    '@/app/components/ui/Feedback': {},
-  }, '\nexports.HistorySection = HistorySection;').HistorySection;
+    'next/link': () => null, '@/lib/features/finance/format': {}, '@/lib/features/users/userLabels': {},
+  }).HistorySection;
   const render = () => nodes(History({ userId: 'u1', kind: 'payments', children: rows => ({ type: 'rows', props: { rows } }) }));
   const button = label => render().find(node => node.type === 'button' && node.props.children === label);
   assert.ok(render().includes('501 au total · page 1'));

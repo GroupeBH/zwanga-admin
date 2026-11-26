@@ -1,0 +1,339 @@
+/* Gestion du crédit : débiteurs, démarche conseillée et échéanciers. */
+
+/* --- Filtres par palier ----------------------------------------------- */
+
+.stageFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.stageFilter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-strong);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stageFilter small {
+  font-size: 0.74rem;
+  font-weight: 500;
+}
+
+.stageFilter span {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--color-hover);
+  color: var(--color-text);
+  font-size: 0.74rem;
+  text-align: center;
+}
+
+.stageFilter:hover {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+
+.stageFilter[aria-pressed="true"] {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+  background: rgba(255, 122, 0, 0.1);
+}
+
+.stagesHelp summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.stagesHelp ul {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--color-text-muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+/* --- Panneau débiteur ------------------------------------------------- */
+
+.panel {
+  gap: 16px;
+}
+
+.contact {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.contactLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.lateAmount {
+  margin: 0;
+  color: var(--color-danger);
+  font-size: 0.92rem;
+}
+
+.contactActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.message summary {
+  cursor: pointer;
+  color: var(--color-text-muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.message p {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-field);
+  border: 1px solid var(--color-border);
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+/* --- Démarche conseillée ---------------------------------------------- */
+
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(255, 122, 0, 0.35);
+  background: rgba(255, 122, 0, 0.05);
+}
+
+.guide h4 {
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+}
+
+.ladder {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.ladder li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border-top: 3px solid var(--color-border-strong);
+  background: var(--color-subtle);
+  color: var(--color-text-muted);
+  font-size: 0.76rem;
+}
+
+.ladder li strong {
+  font-size: 0.8rem;
+}
+
+.ladder li small {
+  font-size: 0.7rem;
+}
+
+.ladderPast {
+  border-top-color: rgba(255, 122, 0, 0.45) !important;
+}
+
+.ladderCurrent {
+  border-top-color: var(--color-primary) !important;
+  background: rgba(255, 122, 0, 0.12) !important;
+  color: var(--color-text) !important;
+}
+
+.steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+/* --- Contrats et échéanciers ------------------------------------------ */
+
+.contracts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 14px;
+}
+
+.contracts h4 {
+  margin: 0;
+  font-size: 0.92rem;
+}
+
+.contract {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-panel);
+}
+
+.contract header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.contract header div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.contract header small {
+  color: var(--color-text-muted);
+  font-size: 0.76rem;
+}
+
+.amounts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.amounts div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--color-subtle);
+}
+
+.amounts dt {
+  color: var(--color-text-muted);
+  font-size: 0.74rem;
+}
+
+.amounts dd {
+  margin: 0;
+  font-weight: 650;
+  font-size: 0.92rem;
+}
+
+.amountLate {
+  background: rgba(255, 93, 104, 0.1) !important;
+  color: var(--color-danger);
+}
+
+.schedule {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scheduleSummary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
+}
+
+table.scheduleTable {
+  min-width: 420px;
+  font-size: 0.84rem;
+}
+
+table.scheduleTable th,
+table.scheduleTable td {
+  padding: 8px;
+}
+
+.contractActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.proposals h5 {
+  margin: 0 0 8px;
+  font-size: 0.86rem;
+}
+
+.proposals ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.proposals li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  font-size: 0.86rem;
+}
+
+.proposals li div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.proposals li small {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .ladder {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .contactActions > * {
+    flex: 1 1 calc(50% - 8px);
+  }
+}

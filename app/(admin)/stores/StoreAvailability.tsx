@@ -1,24 +1,33 @@
 "use client";
+
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
+
 import {
   useGetStoreDiagnosticsQuery,
   type StorePlatform,
   type StoreStatus,
   type StoreTask,
 } from "@/lib/features/stores/storesApi";
-import {
-  SOURCE_STATE_LABEL,
-  sourceImportMessage,
-  canImportSource,
-} from "@/lib/features/stores/storeAvailability";
+import { canImportSource, sourceBadge, sourceImportMessage, sourceNeedsAction } from "@/lib/features/stores/storeAvailability";
 import { storeIssueMessage } from "@/lib/features/stores/storeWorkspace";
-import {
-  STORE_TASK_LABEL,
-  STORE_PLATFORM_LABEL,
-} from "@/lib/features/stores/storeMonitoring";
-import { dateLabel } from "@/lib/features/mobileOperations/mobilePresentation";
+import { STORE_PLATFORM_LABEL } from "@/lib/features/stores/storeMonitoring";
+import { formatDateTime } from "@/lib/features/stores/storeLabels";
 import { STORE_DOWNLOAD_REFRESH } from "@/lib/features/stores/storePresentation";
-import shared from "../styles/page.module.css";
 
+import shared from "../styles/page.module.css";
+import styles from "./stores.module.css";
+import { StatusBadge } from "./StoreCharts";
+
+const SOURCE_NAME: Record<string, (platform: StorePlatform) => string> = {
+  reviews: () => "Avis et réponses",
+  reports: () => "Téléchargements et statistiques",
+  catalog: (platform) => (platform === "google" ? "Versions et pistes de test" : "Versions et builds"),
+  vitals: () => "Plantages et performances",
+};
+/**
+ * Un bandeau discret : « tout va bien » replié, ou le nombre de sources à
+ * vérifier avec, au clic, la cause et l'action possible pour chacune.
+ */
 export function StoreAvailability({
   status,
   platform,
@@ -37,178 +46,81 @@ export function StoreAvailability({
   validRange: boolean;
 }) {
   const result = useGetStoreDiagnosticsQuery(undefined, STORE_DOWNLOAD_REFRESH);
-  const platforms =
-    result.currentData?.platforms.filter(
-      (p) => !platform || p.platform === platform,
-    ) ?? [];
-  const hasIssue = platforms.some((p) =>
-    p.sources.some(
-      (s) =>
-        (!task || s.task === task) &&
-        (s.state !== "ready" ||
-          !s.lastJob ||
-          !["succeeded", "pending", "running"].includes(s.lastJob.state)),
-    ),
-  );
   const can = (permission: string) => status.permissions.includes(permission);
+  const rows = (result.currentData?.platforms ?? [])
+    .filter((item) => !platform || item.platform === platform)
+    .flatMap((item) => item.sources.filter((source) => !task || source.task === task).map((source) => ({ platform: item.platform, source })));
+  const issues = rows.filter(({ source }) => sourceNeedsAction(source));
+
+  if (result.error)
+    return (
+      <p role="status" className={styles.warning}>
+        L’état des sources de données n’a pas pu être vérifié : certains chiffres peuvent manquer.
+        <button type="button" className={styles.linkButton} disabled={result.isFetching} onClick={() => void result.refetch()}>Réessayer</button>
+      </p>
+    );
+  if (!rows.length) return null;
+
   return (
-    <section
-      className={shared.section}
-      aria-label="Disponibilité des sources Store"
-    >
-      <details open={hasIssue}>
-        <summary>
-          Disponibilité des données · vérifier les sources et les imports
-        </summary>
-        <p className={shared.mutedText}>
-          Chaque source a ses propres accès. Un test de connexion ne charge pas
-          les statistiques. Consultez ici les prérequis et le dernier import
-          pour comprendre un chiffre manquant.
-        </p>
-        {result.isFetching && !result.currentData && (
-          <p role="status">Chargement du diagnostic…</p>
+    <details className={`${styles.sources} ${issues.length ? "" : styles.sourcesOk}`} aria-label="Disponibilité des données">
+      <summary>
+        {issues.length ? (
+          <>
+            <AlertTriangle size={16} aria-hidden="true" className={styles.ko} />
+            {issues.length} source{issues.length > 1 ? "s" : ""} de données à vérifier
+            <small>Certains chiffres peuvent manquer ou ne plus être à jour. Voir le détail</small>
+          </>
+        ) : (
+          <>
+            <CheckCircle2 size={16} aria-hidden="true" className={styles.ok} />
+            Données disponibles
+            <small>Toutes les sources sont à jour. Voir le détail</small>
+          </>
         )}
-        {result.error && (
-          <p role="alert" className={shared.errorText}>
-            Impossible de charger le diagnostic des sources. Réessayez ou
-            contactez un administrateur si l’erreur persiste.
-            <button
-              className={shared.secondaryButton}
-              disabled={result.isFetching}
-              onClick={() => result.refetch()}
-            >
-              Réessayer le diagnostic
-            </button>
-          </p>
-        )}
-        {platforms.map((p) => (
-          <div key={p.platform}>
-            <h3>
-              {STORE_PLATFORM_LABEL[p.platform]} ·{" "}
-              {p.appId ?? "Application non configurée"}
-            </h3>
-            <p className={shared.mutedText}>
-              Dernier test des accès : {dateLabel(p.checkedAt)}.
-            </p>
-            <div className={shared.tableWrapper}>
-              <table className={shared.table}>
-                <thead>
-                  <tr>
-                    <th>Source</th>
-                    <th>Accès</th>
-                    <th>Dernier import</th>
-                    <th>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {p.sources
-                    .filter((s) => !task || s.task === task)
-                    .map((s) => (
-                      <tr key={s.task}>
-                        <td>
-                          {
-                            {
-                              reviews: "Avis et réponses",
-                              reports: "Téléchargements et statistiques",
-                              catalog:
-                                p.platform === "google"
-                                  ? "Versions et pistes"
-                                  : "Versions et builds",
-                              vitals: "Performances et plantages",
-                            }[s.task]
-                          }
-                        </td>
-                        <td>
-                          <strong>{SOURCE_STATE_LABEL[s.state]}</strong>
-                          {s.reasonCode && (
-                            <p>{storeIssueMessage(s.reasonCode)}</p>
-                          )}
-                          {!!s.missingVariables.length && (
-                            <small>
-                              Configuration serveur :{" "}
-                              {s.missingVariables.join(", ")}.
-                            </small>
-                          )}
-                        </td>
-                        <td>
-                          {sourceImportMessage(s)}
-                          {s.lastJob && (
-                            <p className={shared.mutedText}>
-                              {dateLabel(
-                                s.lastJob.completedAt ?? s.lastJob.createdAt,
-                              )}
-                            </p>
-                          )}
-                        </td>
-                        <td>
-                          {can("store.sync.execute") && canImportSource(s) && (
-                            <button
-                              className={shared.secondaryButton}
-                              disabled={importing || !validRange}
-                              onClick={() => start(p.platform, s.task)}
-                            >
-                              Importer{" "}
-                              {STORE_TASK_LABEL[s.task]?.toLowerCase() ??
-                                s.task}
-                            </button>
-                          )}
-                          {(s.state === "configuration_required" ||
-                            s.state === "disabled" ||
-                            s.state === "unchecked" ||
-                            s.state === "unavailable") &&
-                            (can("store.integrations.manage") ? (
-                              <button
-                                className={shared.secondaryButton}
-                                onClick={() => openTab("configuration")}
-                              >
-                                Vérifier la configuration
-                              </button>
-                            ) : (
-                              <p>
-                                Demandez à un administrateur de vérifier cet
-                                accès.
-                              </p>
-                            ))}
-                          {s.reasonCode ===
-                            "APPLE_ANALYTICS_REQUEST_REQUIRED" &&
-                            can("store.integrations.manage") &&
-                            can("store.sync.read") && (
-                              <button
-                                className={shared.secondaryButton}
-                                onClick={() => openTab("syncs")}
-                              >
-                                Configurer les rapports Apple
-                              </button>
-                            )}
-                          {s.lastJob && can("store.sync.read") && (
-                            <button
-                              className={shared.secondaryButton}
-                              onClick={() => openTab("syncs")}
-                            >
-                              Voir le suivi
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-            <p className={shared.helpText}>
-              {p.platform === "google"
-                ? "Statistiques : rapports du bucket Google Play, distincts des avis et d’Android Vitals. Un rapport récent peut ne pas encore être publié."
-                : "Apple Analytics : demande de génération préalable, puis attente des premiers rapports. Les seuils de confidentialité peuvent masquer certains chiffres."}
-            </p>
-          </div>
-        ))}
-        <button
-          className={shared.secondaryButton}
-          disabled={result.isFetching}
-          onClick={() => result.refetch()}
-        >
-          Actualiser le diagnostic
-        </button>
-      </details>
-    </section>
+      </summary>
+      <ul className={styles.sourceList}>
+        {rows.map(({ platform: provider, source }) => {
+          const reason = source.reasonCode ? storeIssueMessage(source.reasonCode) : "";
+          const badge = sourceBadge(source);
+          const configurable = ["configuration_required", "disabled", "unchecked", "unavailable"].includes(source.state);
+          return (
+            <li key={provider + source.task}>
+              <div>
+                <strong>{SOURCE_NAME[source.task]?.(provider) ?? source.task}</strong>
+                <span className={styles.cellSub}>{STORE_PLATFORM_LABEL[provider]}</span>
+              </div>
+              <div>
+                <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
+                <p>{reason || sourceImportMessage(source)}</p>
+                {source.lastJob ? (
+                  <p className={styles.muted}>Dernier import : {formatDateTime(source.lastJob.completedAt ?? source.lastJob.createdAt) || "—"}</p>
+                ) : null}
+                {source.missingVariables.length && can("store.integrations.manage") ? (
+                  <p className={styles.muted}>Réglages serveur manquants : {source.missingVariables.join(", ")}.</p>
+                ) : null}
+              </div>
+              <div className={styles.sourceActions}>
+                {can("store.sync.execute") && canImportSource(source) ? (
+                  <button type="button" className={shared.secondaryButton} disabled={importing || !validRange} onClick={() => start(provider, source.task)}>
+                    Importer maintenant
+                  </button>
+                ) : null}
+                {source.reasonCode === "APPLE_ANALYTICS_REQUEST_REQUIRED" && can("store.sync.read") && can("store.integrations.manage") ? (
+                  <button type="button" className={shared.secondaryButton} onClick={() => openTab("syncs")}>Demander les rapports Apple</button>
+                ) : configurable && can("store.integrations.manage") ? (
+                  <button type="button" className={shared.secondaryButton} onClick={() => openTab("configuration")}>Vérifier la connexion</button>
+                ) : configurable ? (
+                  <span className={styles.muted}>À signaler à un administrateur.</span>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <p className={styles.muted}>
+        Chaque source a ses propres accès : les avis peuvent arriver alors que les statistiques manquent. Les stores publient
+        leurs chiffres avec un à trois jours de retard, et Apple masque les petits volumes pour protéger la vie privée.
+      </p>
+    </details>
   );
 }

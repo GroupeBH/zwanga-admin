@@ -66,7 +66,11 @@ export interface ProDetail extends ProContract {
       priceMinor: string;
       feeMinor: string;
     };
-    policy: { version: string; terms: string };
+    policy: {
+      version: string;
+      terms: string;
+      rules?: { maxInstallments: number; minDepositBps?: number; netIncomeBps?: number };
+    };
   };
   installments: {
     ordinal: number;
@@ -75,7 +79,24 @@ export interface ProDetail extends ProContract {
     remainingMinor: string;
     overdueDays: number;
   }[];
+  /** Vrai quand l'échéancier doit être revu (remboursements annulés après correction). */
+  scheduleReviewRequired?: boolean;
+  /** 20 dernières propositions de rééchelonnement, la plus récente d'abord. */
+  rescheduleProposals?: ProRescheduleProposal[];
 }
+export interface ProRescheduleProposal {
+  id: string;
+  expectedRemainingMinor: string;
+  installments: number;
+  period: "week" | "month";
+  reason: string;
+  consentedAt: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+  schedule: { ordinal: number; dueAt: string; amountMinor: string }[];
+}
+/** Seules transitions de remise ouvertes aux agents : le serveur refuse les autres. */
+export type ProExecutionStatus = "processing" | "rejected" | "returned";
 export interface ProApplicationDetail extends ProApplication {
   proApplication: {
     snapshot: ProDetail["snapshot"];
@@ -171,6 +192,43 @@ const api = baseApi
         }),
         invalidatesTags: ["ZwangaPro"],
       }),
+      // Rééchelonnement en deux temps : l'agent propose, la personne accepte dans
+      // l'application, puis un second agent habilité approuve.
+      proposeProReschedule: b.mutation<
+        { id: string },
+        { id: string; mutationId: string; installments: number; period: "week" | "month"; reason: string }
+      >({
+        query: ({ id, ...body }) => ({
+          url: `/zwanga-pro/admin/contracts/${encodeURIComponent(id)}/reschedules`,
+          method: "POST",
+          body,
+        }),
+        invalidatesTags: ["ZwangaPro"],
+      }),
+      approveProReschedule: b.mutation<
+        { id: string; approved: boolean },
+        { rescheduleId: string; mutationId: string }
+      >({
+        query: ({ rescheduleId, mutationId }) => ({
+          url: `/zwanga-pro/admin/reschedules/${encodeURIComponent(rescheduleId)}/approve`,
+          method: "POST",
+          body: { mutationId },
+        }),
+        invalidatesTags: ["ZwangaPro"],
+      }),
+      // « returned » constate la restitution du bien : les prélèvements automatiques
+      // s'arrêtent, la dette reste due.
+      updateProExecution: b.mutation<
+        { id: string; deliveryState: ProExecutionStatus; financialReviewRequired: boolean },
+        { id: string; mutationId: string; status: ProExecutionStatus; reason: string }
+      >({
+        query: ({ id, ...body }) => ({
+          url: `/zwanga-pro/admin/contracts/${encodeURIComponent(id)}/execution`,
+          method: "PATCH",
+          body,
+        }),
+        invalidatesTags: ["ZwangaPro"],
+      }),
     }),
   });
 export const {
@@ -184,4 +242,7 @@ export const {
   useGetProReceiptsQuery,
   useReviewProApplicationMutation,
   useActivateProContractMutation,
+  useProposeProRescheduleMutation,
+  useApproveProRescheduleMutation,
+  useUpdateProExecutionMutation,
 } = api;

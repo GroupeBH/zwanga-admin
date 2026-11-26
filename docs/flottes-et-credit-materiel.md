@@ -1,5 +1,34 @@
 # Flottes partenaires et crédit matériel
 
+## 25 novembre 2026 — Rubrique « Zwanga Services »
+
+Le menu regroupe les services sous l'intitulé **Zwanga Services** :
+
+- **Équipements** (`/zwanga-services/equipements`) et **Véhicules à crédit** (`/zwanga-services/vehicules`) : le même espace de travail que l'ancien crédit matériel (`AssetCreditsWorkspace.tsx`), limité aux biens de la rubrique, avec un onglet Catalogue. `/asset-credits` redirige vers Équipements.
+- **Gestion du crédit** (`/zwanga-services/credits`) :
+  - débiteurs en retard, regroupés par personne, sur les deux sources (offres de l'équipe et achats du catalogue Zwanga Pro) ;
+  - échéancier de chaque contrat et démarche conseillée selon l'ancienneté du retard ;
+  - rééchelonnement, approbation et restitution du bien pour les achats du catalogue ;
+  - demandes de financement et supervision comptable.
+
+  `/zwanga-pro` redirige vers cette page.
+- **Démarches et documents** (`/pro-services`) et **Catalogue et tarifs** (`/zwanga-pro/catalogue`) gardent leur adresse.
+
+Les paliers de relance (0–7, 8–30, 31–60, plus de 60 jours) sont des valeurs par défaut définies dans `lib/features/credit/recovery.ts`.
+
+Limites actuelles du serveur :
+- aucun journal des actions de recouvrement : appels, visites et promesses ne sont pas historisés ;
+- le montant en retard d'un achat du catalogue ne se lit que dans son contrat ;
+- le débiteur d'un achat du catalogue n'est connu que lorsqu'il est en retard ;
+- aucun rééchelonnement en ligne pour les offres de l'équipe.
+
+Routes backend déjà existantes, désormais utilisées :
+- `POST /zwanga-pro/admin/contracts/:id/reschedules` ;
+- `POST /zwanga-pro/admin/reschedules/:id/approve` ;
+- `PATCH /zwanga-pro/admin/contracts/:id/execution` (`returned`).
+
+Tests : `tests/creditRecovery.test.cjs`.
+
 ## 15 novembre 2026 — Catalogue, taux, coûts et échéances du crédit
 
 Le formulaire `app/(admin)/asset-credits/page.tsx`, les types/modèles `lib/features/assetCredits`, `lib/credit-cost.ts` et le composant `ContractCosts.tsx` suivent maintenant les six biens ouverts par le serveur, taux obligatoire par offre, prix + frais fixes = total, minimums hebdomadaires/mensuels facultatifs et conditions de remise. Le parcours téléphone sans taux pouvait échouer sur le nouveau backend. Catégorie interurbaine reconnue dans les types admin. Permissions ADMIN/SUPER_ADMIN inchangées, pas de droit KYC/conduite accordé par le financement.

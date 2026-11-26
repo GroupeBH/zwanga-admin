@@ -119,7 +119,8 @@ const formatRecordedAt = (value?: string | null) => {
 function UsersPageContent() {
   const ficheId = useSearchParams().get("fiche");
   if (ficheId) {
-    return <UserDetailsPage userId={ficheId} />;
+    // Une fiche par personne : passer d'un parrain à son filleul repart de la vue d'ensemble.
+    return <UserDetailsPage key={ficheId} userId={ficheId} />;
   }
   return <UsersList />;
 }

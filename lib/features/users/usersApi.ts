@@ -41,6 +41,17 @@ export interface UsersQueryParams {
 
 export type UsersFilters = Omit<UsersQueryParams, "page" | "limit">;
 
+export interface UserReferralsFilters {
+  role?: User["role"];
+  registeredFrom?: string;
+  registeredTo?: string;
+}
+export interface UserReferralItem {
+  id: string;
+  user: Pick<User, "id" | "firstName" | "lastName" | "phone" | "email" | "role" | "status" | "isDriver" | "isActive" | "createdAt">;
+  referredAt: string | null;
+}
+
 // List and export share filters; pagination belongs only to the displayed list.
 const usersFilterParams = ({ role, vehicleType, registeredFrom, registeredTo, search, status, sortBy, sortOrder }: UsersFilters) => ({
   ...(role ? { role } : {}),
@@ -162,6 +173,24 @@ export const usersApi = baseApi.injectEndpoints({
       ],
       keepUnusedDataFor: 30,
     }),
+    getUserReferrals: builder.query<
+      { items: UserReferralItem[]; total: number; page: number; limit: number },
+      UserReferralsFilters & { userId: string; page?: number; limit?: number }
+    >({
+      query: ({ userId, page = 1, limit = 25, ...filters }) => ({
+        url: `/admin/users/${encodeURIComponent(userId)}/referrals`,
+        params: { ...filters, page, limit },
+      }),
+      providesTags: (_result, _error, { userId }) => ['Referrals', { type: 'Users', id: userId }],
+    }),
+    exportUserReferrals: builder.mutation<Blob, UserReferralsFilters & { userId: string }>({
+      query: ({ userId, role, registeredFrom, registeredTo }) => ({
+        url: `/admin/users/${encodeURIComponent(userId)}/referrals/export`,
+        params: { role, registeredFrom, registeredTo },
+        timeout: 120_000,
+        responseHandler: response => response.ok ? response.blob() : response.json(),
+      }),
+    }),
     verifyUserPhone: builder.mutation<
       { userId: string; phone: string; isPhoneVerified: true },
       VerifyUserPhonePayload
@@ -271,6 +300,8 @@ export const {
   useExportUsersXlsMutation,
   useGetUserDetailsQuery,
   useGetUserHistoryQuery,
+  useGetUserReferralsQuery,
+  useExportUserReferralsMutation,
   useVerifyUserPhoneMutation,
   useGetAdminAccountsQuery,
   useCreateAdminAccountMutation,

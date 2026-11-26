@@ -1,69 +1,210 @@
 "use client";
-import { useRef, useState } from "react";
-import type { AppRelease } from "@/lib/features/appUpdates/appUpdatesApi";
-import { useCreateUpdateCampaignMutation, useGetUpdateCampaignsQuery, usePreviewUpdateCampaignQuery, useWithdrawUpdateCampaignMutation } from "@/lib/features/appUpdates/appUpdatesApi";
+
+import { useRef, useState, type FormEvent } from "react";
+import { BellRing, RefreshCw, Send, Square } from "lucide-react";
+
+import {
+  useCreateUpdateCampaignMutation,
+  useGetUpdateCampaignsQuery,
+  usePreviewUpdateCampaignQuery,
+  useWithdrawUpdateCampaignMutation,
+  type AppRelease,
+} from "@/lib/features/appUpdates/appUpdatesApi";
+import { updateDeliveryMessage } from "@/lib/features/appUpdates/delivery";
+import { campaignState, releaseName } from "@/lib/features/appUpdates/releaseState";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
+import { confirmAction, notify } from "@/app/components/ui/Feedback";
+
 import shared from "../styles/page.module.css";
 import styles from "./page.module.css";
 import { updateCampaignIntent } from "./updateCampaignIntent";
-import { updateDeliveryMessage } from '@/lib/features/appUpdates/delivery';
+
+const count = (value: string | number | undefined) => {
+  const number = Number(value ?? 0);
+  return Number.isFinite(number) ? number.toLocaleString("fr-FR") : "—";
+};
+const formatDate = (value?: string) =>
+  value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" }) : "";
 
 export function UpdateCampaigns({ releases }: { releases: AppRelease[] }) {
-  const [releaseId, setReleaseId] = useState("");
+  const active = releases.filter((item) => item.available);
+  const [chosen, setChosen] = useState("");
+  const releaseId = active.some((item) => item.id === chosen) ? chosen : active[0]?.id ?? "";
   const [title, setTitle] = useState("Une mise à jour de Zwanga est disponible");
   const [body, setBody] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
-  const [error, setError] = useState(""), [message, setMessage] = useState("");
+  const [failure, setFailure] = useState("");
   const lock = useRef(false);
-  const { currentData: preview, isFetching: previewLoading, error: previewError, refetch: reloadPreview } = usePreviewUpdateCampaignQuery(releaseId, { skip: !releaseId, refetchOnMountOrArgChange: true });
-  const { data: campaigns = [], error: listError, refetch, isFetching } = useGetUpdateCampaignsQuery(undefined, { pollingInterval: 15_000, skipPollingIfUnfocused: true, refetchOnFocus: true });
+  const preview = usePreviewUpdateCampaignQuery(releaseId, { skip: !releaseId, refetchOnMountOrArgChange: true });
+  const campaigns = useGetUpdateCampaignsQuery(undefined, { pollingInterval: 15_000, skipPollingIfUnfocused: true, refetchOnFocus: true });
   const [create, creating] = useCreateUpdateCampaignMutation();
   const [withdraw, withdrawing] = useWithdrawUpdateCampaignMutation();
   const busy = creating.isLoading || withdrawing.isLoading;
-  const edit = () => { setConfirmed(false); setMessage(""); };
-  const submit = async (event: React.FormEvent) => {
+  const audience = preview.currentData?.eligibleInstallations;
+  const release = active.find((item) => item.id === releaseId);
+  const valid = title.trim().length >= 3 && body.trim().length >= 3;
+  const canSend = !!release && valid && !busy && !preview.isFetching && !preview.error && !!audience;
+
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (lock.current || !confirmed || previewLoading || previewError || !preview?.eligibleInstallations) return;
-    lock.current = true; setError(""); setMessage("");
-    const input = { releaseId, title: title.trim(), body: body.trim() }, key = JSON.stringify(input);
+    if (!canSend || lock.current || !release) return;
+    const confirmed = await confirmAction({
+      title: `Envoyer ce message à ${count(audience)} appareil${audience === 1 ? "" : "s"} ?`,
+      message: `« ${title.trim()} » sera envoyé aux appareils qui ont une version plus ancienne que ${releaseName(release)}. Un envoi ne peut pas être annulé une fois les notifications livrées.`,
+      confirmLabel: "Envoyer",
+    });
+    if (!confirmed) return;
+    lock.current = true;
+    setFailure("");
+    const input = { releaseId, title: title.trim(), body: body.trim() };
     try {
-      const id = updateCampaignIntent(key, sessionStorage, () => crypto.randomUUID());
+      const id = updateCampaignIntent(JSON.stringify(input), sessionStorage, () => crypto.randomUUID());
       const result = await create({ ...input, id }).unwrap();
-      setMessage(`Envoi enregistré. ${updateDeliveryMessage(result.dispatch)}`);
-      setConfirmed(false);
-    } catch (reason) { setError(getApiErrorMessage(reason, "Envoi non confirmé. Réessayez : le même message ne sera pas créé deux fois.")); }
-    finally { lock.current = false; }
+      notify(`Message enregistré. ${updateDeliveryMessage(result.dispatch)}`, "success");
+      setBody("");
+    } catch (error) {
+      setFailure(getApiErrorMessage(error, "Envoi non confirmé. Réessayez : le même message ne sera pas créé deux fois."));
+    } finally {
+      lock.current = false;
+    }
   };
-  const cancel = async (id: string) => {
+  const stop = async (id: string, name: string) => {
     if (lock.current) return;
-    lock.current = true; setError("");
-    try { await withdraw(id).unwrap(); setMessage("Envoi arrêté. Les notifications déjà livrées ne peuvent pas être rappelées."); }
-    catch (reason) { setError(getApiErrorMessage(reason, "Impossible d’arrêter cet envoi.")); }
-    finally { lock.current = false; }
+    const confirmed = await confirmAction({
+      title: `Arrêter l’envoi « ${name} » ?`,
+      message: "Les appareils pas encore servis ne recevront pas ce message. Les notifications déjà livrées ne peuvent pas être rappelées.",
+      confirmLabel: "Arrêter l’envoi",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    lock.current = true;
+    try {
+      await withdraw(id).unwrap();
+      notify("Envoi arrêté.", "success");
+    } catch (error) {
+      notify(getApiErrorMessage(error, "Impossible d’arrêter cet envoi."), "error");
+    } finally {
+      lock.current = false;
+    }
   };
-  return <section className={styles.section} aria-labelledby="manual-update-title">
-    <h2 id="manual-update-title">Envoyer un message aux installations</h2>
-    <p className={shared.mutedText}>En complément de l’annonce automatique, contactez les personnes ayant accepté les annonces, même sans compte. Seules les versions plus anciennes sur la même plateforme sont ciblées.</p>
-    {error && <p role="alert" className={shared.errorText}>{error}</p>}
-    {message && <p role="status" className={shared.helpText}>{message}</p>}
-    <form onSubmit={submit} className={styles.form}><fieldset disabled={busy} className={styles.fields}>
-      <label>Version disponible<select required value={releaseId} onChange={event => { setReleaseId(event.target.value); edit(); }}>
-        <option value="">Choisir une version</option>{releases.filter(item => item.available).map(item => <option key={item.id} value={item.id}>{item.platform} · {item.version} / {item.build}</option>)}
-      </select></label>
-      <label>Titre<input required minLength={3} maxLength={90} value={title} onChange={event => { setTitle(event.target.value); edit(); }} /></label>
-      <label>Message<textarea required minLength={3} maxLength={300} rows={3} value={body} onChange={event => { setBody(event.target.value); edit(); }} /></label>
-      {releaseId && <p role="status">{previewError ? "Comptage indisponible. Actualisez avant d’envoyer." : previewLoading ? "Comptage…" : `${preview?.eligibleInstallations ?? 0} installation(s) éligible(s).`}</p>}
-      {releaseId && <button type="button" className={shared.secondaryButton} disabled={previewLoading || busy} onClick={() => void reloadPreview()}>Recompter les destinataires</button>}
-      <p className={shared.mutedText}>Aperçu : <strong>{title}</strong><br />{body || "Votre message apparaîtra ici."}</p>
-      <label className={styles.confirm}><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} />Je valide ce message et son envoi aux installations éligibles.</label>
-      <button type="submit" className={shared.primaryButton} disabled={busy || !confirmed || previewLoading || !!previewError || !preview?.eligibleInstallations}>{creating.isLoading ? "Enregistrement…" : "Envoyer la notification"}</button>
-    </fieldset></form>
-    <div className={shared.sectionHeader}><h3>Derniers envois manuels</h3><button className={shared.secondaryButton} type="button" disabled={isFetching} onClick={() => void refetch()}>{isFetching ? 'Actualisation…' : 'Actualiser'}</button></div>
-    {!listError && !campaigns.length && <p className={shared.emptyState}>Aucun message complémentaire envoyé.</p>}
-    {listError ? <p role="alert">Impossible de lire l’historique.</p> : <ul>{campaigns.map(campaign => <li key={campaign.id}>
-      <strong>{campaign.title}</strong> · {campaign.queued} préparées · {campaign.sent} acceptées par le service push
-      {campaign.active && <button className={shared.secondaryButton} disabled={busy} type="button" onClick={() => void cancel(campaign.id)}>Arrêter l’envoi</button>}
-    </li>)}</ul>}
-    <p className={shared.mutedText}>Les chiffres ne prouvent pas la lecture. Une personne n’ayant jamais ouvert cette version de Zwanga ou ayant refusé les notifications n’est pas joignable par ce canal.</p>
-  </section>;
+
+  const items = campaigns.data ?? [];
+  return (
+    <section className={styles.block} aria-labelledby="manual-update-title">
+      <div>
+        <h2 id="manual-update-title">Envoyer un rappel</h2>
+        <p className={shared.mutedText}>
+          Pour relancer ceux qui n’ont pas encore mis à jour, y compris les personnes qui utilisent l’app sans compte.
+          Seuls les appareils qui ont une version plus ancienne et qui acceptent les annonces sont visés.
+        </p>
+      </div>
+
+      {!active.length ? (
+        <p className={shared.emptyState}>Annoncez d’abord une version : le rappel vise les appareils qui ne l’ont pas encore installée.</p>
+      ) : (
+        <form onSubmit={submit} className={styles.form}>
+          <fieldset className={styles.fields} disabled={busy}>
+            <div className={styles.grid}>
+              <label>
+                <span>Version à installer</span>
+                <select value={releaseId} onChange={(event) => { setChosen(event.target.value); setFailure(""); }}>
+                  {active.map((item) => <option key={item.id} value={item.id}>{releaseName(item)}</option>)}
+                </select>
+              </label>
+              <div className={styles.audience} aria-live="polite">
+                <span>Destinataires</span>
+                <strong>{preview.error ? "—" : preview.isFetching && audience === undefined ? "…" : count(audience)}</strong>
+                <small>
+                  {preview.error
+                    ? "Comptage indisponible."
+                    : audience === 0
+                      ? "Aucun appareil à prévenir : tous sont à jour ou n’acceptent pas les annonces."
+                      : "appareils avec une version plus ancienne"}
+                </small>
+                <button type="button" className={styles.linkButton} disabled={preview.isFetching} onClick={() => void preview.refetch()}>
+                  <RefreshCw size={12} aria-hidden="true" />
+                  Recompter
+                </button>
+              </div>
+            </div>
+            <label>
+              <span>Titre de la notification <em aria-hidden="true">*</em></span>
+              <input minLength={3} maxLength={90} value={title} onChange={(event) => { setTitle(event.target.value); setFailure(""); }} />
+              <small className={styles.counter}>{title.length} / 90</small>
+            </label>
+            <label>
+              <span>Message <em aria-hidden="true">*</em></span>
+              <textarea minLength={3} maxLength={300} rows={3} value={body} placeholder="Ex. : Installez la nouvelle version pour continuer à réserver vos trajets sans souci."
+                onChange={(event) => { setBody(event.target.value); setFailure(""); }} />
+              <small className={styles.counter}>{body.length} / 300</small>
+            </label>
+
+            <div className={styles.preview} aria-label="Aperçu de la notification">
+              <span className={styles.previewLabel}>Aperçu sur le téléphone</span>
+              <div className={styles.push}>
+                <BellRing size={16} aria-hidden="true" />
+                <div>
+                  <strong>{title.trim() || "Titre de la notification"}</strong>
+                  <p>{body.trim() || "Votre message apparaîtra ici."}</p>
+                </div>
+              </div>
+            </div>
+
+            {failure ? <p role="alert" className={styles.alert}>{failure}</p> : null}
+            <button type="submit" className={shared.primaryButton} disabled={!canSend}>
+              <Send size={16} aria-hidden="true" />
+              {creating.isLoading ? "Envoi…" : audience ? `Envoyer à ${count(audience)} appareil${audience === 1 ? "" : "s"}` : "Envoyer le rappel"}
+            </button>
+          </fieldset>
+        </form>
+      )}
+
+      <div className={shared.sectionHeader}>
+        <h3>Rappels envoyés</h3>
+        <button className={shared.secondaryButton} type="button" disabled={campaigns.isFetching} onClick={() => void campaigns.refetch()}>
+          <RefreshCw size={14} aria-hidden="true" />
+          {campaigns.isFetching ? "Actualisation…" : "Actualiser"}
+        </button>
+      </div>
+      {campaigns.error ? (
+        <p role="alert" className={styles.alert}>{getApiErrorMessage(campaigns.error, "Impossible de lire les rappels envoyés.")}</p>
+      ) : !items.length ? (
+        <p className={shared.emptyState}>{campaigns.isFetching ? "Chargement…" : "Aucun rappel envoyé pour le moment."}</p>
+      ) : (
+        <ul className={styles.campaigns}>
+          {items.map((campaign) => {
+            const target = releases.find((item) => item.id === campaign.releaseId);
+            const state = campaignState(campaign, releases);
+            return (
+              <li key={campaign.id}>
+                <div>
+                  <strong>{campaign.title}</strong>
+                  {campaign.body ? <p>{campaign.body}</p> : null}
+                  <small className={shared.mutedText}>
+                    {[formatDate(campaign.createdAt), target ? releaseName(target) : ""].filter(Boolean).join(" · ")}
+                  </small>
+                </div>
+                <div className={styles.campaignStats}>
+                  <span><b>{count(campaign.queued)}</b> préparées</span>
+                  <span><b>{count(campaign.sent)}</b> remises au service push</span>
+                </div>
+                <div className={styles.campaignState}>
+                  <span className={`${shared.badge} ${state.tone === "success" ? shared.badgeSuccess : ""}`}>{state.label}</span>
+                  {state.running ? (
+                    <button className={shared.secondaryButton} disabled={busy} type="button" onClick={() => void stop(campaign.id, campaign.title)}>
+                      <Square size={12} aria-hidden="true" />
+                      Arrêter
+                    </button>
+                  ) : null}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className={shared.mutedText}>
+        Ces chiffres ne prouvent pas que le message a été lu. Une personne qui a refusé les notifications ou qui n’a jamais
+        ouvert cette version de Zwanga ne peut pas être jointe par ce canal.
+      </p>
+    </section>
+  );
 }
