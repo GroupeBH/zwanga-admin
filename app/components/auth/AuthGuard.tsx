@@ -41,7 +41,7 @@ export const AuthGuard = ({ children }: AuthGuardProps) => {
   const isPublicRoute = (PUBLIC_ROUTES.includes(pathname) || PUBLIC_ROUTE_PREFIXES.some((prefix) => pathname.startsWith(prefix))) && !isLoginPage;
   const hasAuthCookies = checkAuthCookies();
   const shouldCheckProfile = hasAuthCookies && !isPublicRoute;
-  const { data: profile, error: profileError, isFetching: isProfileLoading } =
+  const { data: profile, error: profileError, isFetching: isProfileLoading, isUninitialized, refetch } =
     useGetCurrentUserProfileQuery(undefined, {
       skip: !shouldCheckProfile,
     });
@@ -69,7 +69,7 @@ export const AuthGuard = ({ children }: AuthGuardProps) => {
 
     const profileStatus = getApiErrorStatus(profileError);
     const hasAccessDenied = profileStatus === 401 || profileStatus === 403;
-    const allowed = isBackOfficeRole(profile?.user.role);
+    const allowed = isBackOfficeRole(profile?.user?.role);
 
     if (hasAccessDenied || (profile && !allowed)) {
       clearAuthTokens();
@@ -78,6 +78,13 @@ export const AuthGuard = ({ children }: AuthGuardProps) => {
         beginNavigation("/login");
         router.push("/login");
       }
+      return;
+    }
+
+    if (profileError || !profile?.user) {
+      // A cookie or a cached UI flag is not proof of an authorized profile.
+      // Preserve tokens on transient failures so retry can recover the session.
+      dispatch(setAuthenticated(false));
       return;
     }
 
@@ -120,7 +127,11 @@ export const AuthGuard = ({ children }: AuthGuardProps) => {
     return <>{children}</>;
   }
 
-  if (isLoading) {
+  const verifiedProfile = hasAuthCookies && !profileError && isBackOfficeRole(profile?.user?.role);
+  const verificationUnavailable = hasAuthCookies && !isProfileLoading && !isUninitialized &&
+    (Boolean(profileError) || !profile?.user);
+
+  if (isLoading || verificationUnavailable || (!isLoginPage && !verifiedProfile)) {
     return (
       <div
         style={{
@@ -132,7 +143,10 @@ export const AuthGuard = ({ children }: AuthGuardProps) => {
           color: "var(--color-text)",
         }}
       >
-        <div>Verification de l'authentification admin...</div>
+        {verificationUnavailable ? <div role="alert">
+          <p>Impossible de vérifier votre accès pour le moment.</p>
+          <button type="button" onClick={() => { void refetch(); }}>Réessayer</button>
+        </div> : <div>Verification de l'authentification admin...</div>}
       </div>
     );
   }

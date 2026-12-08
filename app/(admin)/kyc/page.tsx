@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Clock,
   Download,
-  Info,
   ListChecks,
   Maximize2,
   XCircle,
@@ -28,6 +27,8 @@ import styles from "./kyc.module.css";
 import { useUrlState } from "@/lib/utils/useUrlState";
 
 import { SkeletonList } from "@/app/components/ui/Skeleton";
+import ManualKycForm from '../users/ManualKycForm';
+import DiditKycReview from './DiditKycReview';
 
 const TABS: Array<{ value: KycStatusFilter; label: string }> = [
   { value: "pending", label: "À traiter" },
@@ -223,7 +224,6 @@ export default function KycPage() {
         { label: "Selfie de la personne", url: selected.selfieUrl ?? null },
       ]
     : [];
-  const noImages = pieces.every((piece) => !piece.url);
   const decided = selected && selected.status !== "pending";
 
   return (
@@ -419,19 +419,9 @@ export default function KycPage() {
               </div>
             </div>
 
-            <div className={styles.card}>
+            {selected.provider === 'didit' ? <DiditKycReview key={selected.id} kycId={selected.id} onSynced={() => setFeedback({ ok: true, text: 'Décision confirmée dans Didit et enregistrée dans Zwanga.' })} /> : <div className={styles.card}>
               <h3>Pièces envoyées</h3>
               <p className={styles.cardHint}>Cliquez sur une image pour l’agrandir.</p>
-              {noImages && selected.provider === "didit" ? (
-                <p className={styles.providerNote}>
-                  <Info size={16} aria-hidden="true" />
-                  <span>
-                    Les photos de ce dossier sont stockées chez Didit, le service de
-                    vérification, et ne s’affichent pas ici. Le statut ci-dessus est
-                    celui rendu par Didit.
-                  </span>
-                </p>
-              ) : (
                 <div className={styles.documentGrid}>
                   {pieces.map((piece) => (
                     <div key={piece.label} className={styles.document}>
@@ -465,8 +455,7 @@ export default function KycPage() {
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
+            </div>}
 
             {!decided ? (
               <div className={styles.card}>
@@ -534,7 +523,8 @@ export default function KycPage() {
               </p>
             ) : null}
 
-            {!decided ? (
+            {selected.userId ? <ManualKycForm key={selected.userId} userId={selected.userId} /> : null}
+            {!decided && selected.provider !== 'didit' ? (
               <div className={styles.decision}>
                 {mode === "idle" ? (
                   <div className={styles.decisionRow}>

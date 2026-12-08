@@ -5,6 +5,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { requireAdmin } from "@/lib/utils/requireAdmin";
 import { recrutementPayloadSchema, sanitizeRecrutementPayload } from "@/lib/validationRecrutement";
 import RecrutementAgent from "@/models/RecrutementAgent";
+import { createRecruitmentLimiter, recruitmentIp, type RateLimitEntry } from "@/lib/server/recruitmentRateLimit";
 
 const LIST_DEFAULT_LIMIT = 20;
 const LIST_MAX_LIMIT = 100;
@@ -49,8 +50,10 @@ const toXls = (
 };
 
 const escapeCsvValue = (value: unknown) => {
-  const stringValue = value === undefined || value === null ? "" : String(value);
-  if (/[",\n]/.test(stringValue)) {
+  const raw = value === undefined || value === null ? "" : String(value);
+  // Quoting alone does not prevent spreadsheet formula execution from public submissions.
+  const stringValue = /^[\s\u0000-\u001f]*[=+@-]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\r\n]/.test(stringValue)) {
     return `"${stringValue.replace(/"/g, '""')}"`;
   }
   return stringValue;
@@ -65,11 +68,6 @@ const toCsv = (rows: Array<Record<string, unknown>>) => {
   });
   return lines.join("\r\n");
 };
-
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 20;
-
-type RateLimitEntry = { count: number; start: number };
 
 declare global {
   // eslint-disable-next-line no-var
@@ -91,32 +89,10 @@ const jsonResponse = (payload: unknown, status = 200) =>
     },
   });
 
-const getClientIp = (request: NextRequest) => {
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    return forwardedFor.split(",")[0]?.trim() ?? "unknown";
-  }
+const getClientIp = (request: NextRequest) =>
+  recruitmentIp(request.headers.get("x-forwarded-for"), request.headers.get("x-real-ip"));
 
-  return request.headers.get("x-real-ip") ?? "unknown";
-};
-
-const isRateLimited = (ip: string) => {
-  const now = Date.now();
-  const entry = rateLimitStore.get(ip);
-
-  if (!entry || now - entry.start >= RATE_LIMIT_WINDOW_MS) {
-    rateLimitStore.set(ip, { count: 1, start: now });
-    return false;
-  }
-
-  if (entry.count >= RATE_LIMIT_MAX_REQUESTS) {
-    return true;
-  }
-
-  entry.count += 1;
-  rateLimitStore.set(ip, entry);
-  return false;
-};
+const isRateLimited = createRecruitmentLimiter(rateLimitStore);
 
 const formatZodErrors = (error: ZodError) =>
   error.issues.map((issue) => ({
@@ -124,7 +100,37 @@ const formatZodErrors = (error: ZodError) =>
     message: issue.message,
   }));
 
+const foreignOrigin = (request: NextRequest) => {
+  const origin = request.headers.get("origin");
+  return (origin !== null && origin !== request.nextUrl.origin) ||
+    request.headers.get("sec-fetch-site") === "cross-site";
+};
+
+async function readSubmission(request: NextRequest): Promise<unknown> {
+  const reader = request.body?.getReader();
+  if (!reader) throw new SyntaxError("Empty body");
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 16000) {
+        await reader.cancel();
+        throw new RangeError("Submission too large");
+      }
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function POST(request: NextRequest) {
+  if (foreignOrigin(request))
+    return jsonResponse({ success: false, message: "Origine de la demande refusée." }, 403);
   try {
     const clientIp = getClientIp(request);
     if (isRateLimited(clientIp)) {
@@ -137,7 +143,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body = await request.json();
+    let body: unknown;
+    try {
+      body = await readSubmission(request);
+    } catch (error) {
+      return jsonResponse({ success: false, message: error instanceof RangeError
+        ? "Demande trop volumineuse." : "Demande invalide." }, error instanceof RangeError ? 413 : 400);
+    }
     const parsedBody = recrutementPayloadSchema.safeParse(body);
 
     if (!parsedBody.success) {
@@ -308,11 +320,17 @@ export async function DELETE(request: NextRequest) {
       return jsonResponse({ success: false, message: "Non autorisé." }, 401);
     }
 
+    if (foreignOrigin(request))
+      return jsonResponse({ success: false, message: "Origine de la demande refusée." }, 403);
+
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id");
     if (!id) {
       return jsonResponse({ success: false, message: "Identifiant manquant." }, 400);
     }
+
+    if (!/^[a-f\d]{24}$/i.test(id))
+      return jsonResponse({ success: false, message: "Identifiant invalide." }, 400);
 
     await connectToDatabase();
     const deleted = await RecrutementAgent.findByIdAndDelete(id);

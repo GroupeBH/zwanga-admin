@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useDialogFocus } from "@/lib/hooks/useDialogFocus";
 import { Download, Info, RotateCcw, Trash2, X } from "lucide-react";
 
 import {
@@ -71,6 +72,9 @@ export default function CandidaturesPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [selected, setSelected] = useState<CandidatureItem | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const detailTitleId = useId();
+  useDialogFocus(Boolean(selected), detailRef, () => setSelected(null));
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -343,6 +347,7 @@ export default function CandidaturesPage() {
                         <button
                           type="button"
                           className={shared.dangerButton}
+                          aria-label="Supprimer cette candidature"
                           disabled={deletingId === item.id}
                           onClick={() => handleDelete(item.id)}
                         >
@@ -391,12 +396,15 @@ export default function CandidaturesPage() {
         <div className={shared.modalBackdrop} role="presentation" onClick={() => setSelected(null)}>
           <div
             className={shared.modalCard}
+            ref={detailRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
+            aria-labelledby={detailTitleId}
             onClick={(event) => event.stopPropagation()}
           >
             <div className={shared.sectionHeader}>
-              <h3>{selected.contact.nomComplet}</h3>
+              <h3 id={detailTitleId}>{selected.contact.nomComplet}</h3>
               <button
                 type="button"
                 onClick={() => setSelected(null)}

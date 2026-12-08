@@ -12,6 +12,8 @@ import { confirmAction } from "@/app/components/ui/Feedback";
 import shared from "../styles/page.module.css";
 import styles from "./UserDetails.module.css";
 import { ToneBadge } from "./UserActivity";
+import ManualKycForm from './ManualKycForm';
+import DiditKycReview from '../kyc/DiditKycReview';
 
 const providerLabel: Record<string, string> = {
   legacy: "application Zwanga",
@@ -141,11 +143,13 @@ export default function UserKycDecision({
           latest.providerMetadata.note !== latest.rejectionReason ? (
             <p className={shared.mutedText}>Compte rendu du bureau : {latest.providerMetadata.note}</p>
           ) : null}
-          <Proofs document={latest} />
+          {latest.provider === 'didit' ? <DiditKycReview key={latest.id} kycId={latest.id} /> : <Proofs document={latest} />}
         </>
       ) : null}
 
-      <div className={styles.decisionBox}>
+      <ManualKycForm key={userId} userId={userId} />
+
+      {latest?.provider !== 'didit' ? <div className={styles.decisionBox}>
         <h3>{latest ? "Votre décision" : "Enregistrer un contrôle fait au bureau"}</h3>
         <div>
           <label className={styles.fieldLabel} htmlFor="user-kyc-note">
@@ -197,7 +201,7 @@ export default function UserKycDecision({
             </button>
           ) : null}
         </div>
-      </div>
+      </div> : null}
 
       {documents.length > 1 ? (
         <details className={styles.history}>

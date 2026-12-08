@@ -30,9 +30,18 @@ export const connectToDatabase = async () => {
     cached.promise = mongoose.connect(mongodbUri, {
       dbName: process.env.MONGODB_DB || "zwanga_admin",
       bufferCommands: false,
+      serverSelectionTimeoutMS: 5000,
     });
   }
 
-  cached.conn = await cached.promise;
-  return cached.conn;
+  const pending = cached.promise;
+  try {
+    cached.conn = await pending;
+    return cached.conn;
+  } catch (error) {
+    // Do not keep a rejected promise forever after a transient initial outage.
+    // A late waiter must not clear a newer connection attempt.
+    if (cached.promise === pending) cached.promise = null;
+    throw error;
+  }
 };

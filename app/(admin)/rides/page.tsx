@@ -20,6 +20,7 @@ import {
 } from "@/lib/features/trips/tripsApi";
 import { confirmAction, notify } from "@/app/components/ui/Feedback";
 import { Pagination } from "@/app/components/ui/Pagination";
+import { useTripListFilters } from "@/lib/features/trips/useTripListFilters";
 import { getApiErrorMessage, getApiErrorStatus } from "@/lib/utils/apiErrors";
 import { datedExportName, downloadBlob } from "@/lib/utils/downloadBlob";
 
@@ -47,12 +48,11 @@ const tripStatusOptions: Array<[TripStatus, string]> = [
 const PAGE_SIZE = 50;
 
 export function RidesPage() {
-  const [page, setPage] = useState(1);
-  const { data, isFetching, error } = useGetTripsPageQuery({ page, limit: PAGE_SIZE });
+  const { query, search, setSearch, setStatusFilter, setPage, isSearchPending } = useTripListFilters();
+  const { page, lifecycleStatus: statusFilter } = query;
+  const { currentData: data, isFetching, error } = useGetTripsPageQuery({ ...query, limit: PAGE_SIZE });
   const trips = useMemo(() => data?.trips ?? [], [data]);
   const total = data?.total ?? null;
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [search, setSearch] = useState("");
   const [selectedTrip, setSelectedTrip] = useState<Trip | null>(null);
   const [tripForm, setTripForm] = useState<UpdateTripPayload>({});
   const [updateTrip, { isLoading: isUpdating }] = useUpdateAdminTripMutation();
@@ -71,24 +71,6 @@ export function RidesPage() {
     : null;
 
   const lifecycleBuckets = useMemo(() => buildTripLifecycleBuckets(trips), [trips]);
-
-  const filtered = useMemo(() => {
-    const searchLower = search.trim().toLowerCase();
-
-    return trips.filter((trip) => {
-      const lifecycle = getTripLifecycleStatus(trip);
-      const matchesStatus = statusFilter === "all" || lifecycle === statusFilter;
-      const matchesSearch =
-        searchLower.length === 0 ||
-        trip.departureLocation.toLowerCase().includes(searchLower) ||
-        trip.arrivalLocation.toLowerCase().includes(searchLower) ||
-        trip.driver?.firstName.toLowerCase().includes(searchLower) ||
-        trip.driver?.lastName.toLowerCase().includes(searchLower) ||
-        trip.driver?.phone.toLowerCase().includes(searchLower);
-
-      return matchesStatus && matchesSearch;
-    });
-  }, [trips, statusFilter, search]);
 
   const badgeClass = (status: TripLifecycleStatus) => {
     if (status === "ongoing" || status === "completed") {
@@ -211,20 +193,21 @@ export function RidesPage() {
             <h1>Trajets publiés</h1>
             <p className={shared.filterSummary}>
               {total !== null
-                ? `${total.toLocaleString("fr-FR")} trajet${total > 1 ? "s" : ""} au total · `
+                ? `${total.toLocaleString("fr-FR")} trajet${total > 1 ? "s" : ""} correspondant${total > 1 ? "s" : ""} · `
                 : ""}
-              {filtered.length} affiché{filtered.length > 1 ? "s" : ""} sur cette page
+              {trips.length} affiché{trips.length > 1 ? "s" : ""} sur cette page
             </p>
           </div>
           <div className={shared.toolbar}>
             <div className={shared.filterField}>
               <label className={shared.filterLabel} htmlFor="trips-search">
-                Rechercher dans cette page
+                Rechercher un trajet
               </label>
               <input
                 id="trips-search"
                 className={shared.filterSearch}
-                placeholder="Lieu, conducteur ou téléphone"
+                placeholder="Lieu, conducteur, téléphone ou ID"
+                maxLength={160}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -236,7 +219,7 @@ export function RidesPage() {
               <select
                 id="trips-status"
                 value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
+                onChange={(event) => setStatusFilter(event.target.value as TripLifecycleStatus | "all")}
               >
                 <option value="all">Tous les états</option>
                 <option value="ongoing">En cours</option>
@@ -253,7 +236,7 @@ export function RidesPage() {
               disabled={isExporting}
             >
               <Download size={16} style={{ marginRight: 8 }} />
-              {isExporting ? "Export..." : "Exporter XLS"}
+              {isExporting ? "Export..." : "Exporter tous les trajets (XLS)"}
             </button>
           </div>
         </div>
@@ -262,9 +245,9 @@ export function RidesPage() {
           <Info size={16} aria-hidden="true" />
           <span>
             « Expiré » signifie que l’heure de départ est dépassée de plus de
-            2 heures sans clôture par le conducteur. La recherche, le filtre et
-            les compteurs portent sur la page affichée ({PAGE_SIZE} trajets les
-            plus récents par page).
+            2 heures sans démarrage ni annulation. La recherche et le filtre
+            portent sur tous les trajets, par pages de {PAGE_SIZE} résultats.
+            Les compteurs ci-dessous résument uniquement la page affichée.
           </span>
         </p>
 
@@ -274,7 +257,7 @@ export function RidesPage() {
           </p>
         ) : null}
 
-        {!error ? (
+        {!error && data ? (
           <div className={shared.grid}>
             {lifecycleBuckets.map((bucket) => (
               <article key={bucket.key} className={shared.card}>
@@ -320,7 +303,7 @@ export function RidesPage() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((trip) => {
+                {trips.map((trip) => {
                   const lifecycle = getTripLifecycleStatus(trip);
                   return (
                     <tr key={trip.id}>
@@ -421,9 +404,9 @@ export function RidesPage() {
           </div>
         )}
 
-        {filtered.length === 0 && !isFetching && !error && (
+        {trips.length === 0 && !isFetching && !isSearchPending && !error && (
           <p style={{ textAlign: "center", color: "var(--color-text-muted)" }}>
-            Aucun trajet ne correspond aux filtres sur cette page
+            Aucun trajet ne correspond aux filtres sélectionnés.
           </p>
         )}
 
@@ -433,7 +416,7 @@ export function RidesPage() {
             limit={PAGE_SIZE}
             total={total}
             pageCount={trips.length}
-            disabled={isFetching}
+            disabled={isFetching || isSearchPending}
             noun="trajets"
             onChange={(next) => {
               setPage(next);

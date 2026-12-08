@@ -11,6 +11,7 @@ import {
   useRejectBookingMutation,
 } from "@/lib/features/bookings/bookingsApi";
 import { useExportAdminXlsMutation } from "@/lib/features/admin/exportApi";
+import { bookingListFilters } from "@/lib/features/bookings/bookingListFilters";
 import type { Booking, BookingPaymentStatus, BookingStatus } from "@/lib/features/admin/types";
 import { getApiErrorMessage, getApiErrorStatus } from "@/lib/utils/apiErrors";
 import { datedExportName, downloadBlob } from "@/lib/utils/downloadBlob";
@@ -69,7 +70,7 @@ const formatDate = (dateString: string) =>
 
 const passengerName = (booking: Booking) =>
   booking.passenger
-    ? `${booking.passenger.firstName} ${booking.passenger.lastName}`.trim()
+    ? [booking.passenger.firstName, booking.passenger.lastName].filter(Boolean).join(" ") || "Passager"
     : "Passager supprimé";
 
 const LIMIT = 50;
@@ -81,14 +82,23 @@ export default function BookingsPage() {
   const [statusFilter, setStatusFilter] = useUrlState<string>("statut", "all");
   const [search, setSearch] = useUrlState<string>("q", "");
   const [page, setPage] = useUrlState<number>("page", 1);
+  const [appliedSearch, setAppliedSearch] = useState(search.trim());
+  const searchPending = search.trim() !== appliedSearch;
+  useEffect(() => {
+    if (!searchPending) return;
+    const timer = setTimeout(() => setAppliedSearch(search.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [search, searchPending]);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
-  const { data: bookingsData, isFetching, isLoading, isError, error } = useGetAllBookingsQuery({
+  const { currentData, isFetching, isLoading, isError, error } = useGetAllBookingsQuery({
     page,
     limit: LIMIT,
     status: statusFilter,
-  });
+    search: appliedSearch,
+  }, { skip: searchPending });
+  const bookingsData = searchPending ? undefined : currentData;
   const allBookings = useMemo(() => bookingsData?.bookings ?? [], [bookingsData]);
   const total = bookingsData?.total ?? null;
 
@@ -99,23 +109,12 @@ export default function BookingsPage() {
   const [exportAdminXls, { isLoading: isExporting }] = useExportAdminXlsMutation();
   const [exportError, setExportError] = useState<string | null>(null);
 
-  const filtered = useMemo(() => {
-    const searchTerm = search.trim().toLowerCase();
-    if (!searchTerm) return allBookings;
-    return allBookings.filter(
-      (booking) =>
-        booking.passenger?.firstName.toLowerCase().includes(searchTerm) ||
-        booking.passenger?.lastName.toLowerCase().includes(searchTerm) ||
-        booking.passenger?.phone.includes(searchTerm)
-    );
-  }, [allBookings, search]);
-
   useEffect(() => {
     setChecked(new Set());
-  }, [page, statusFilter]);
+  }, [page, statusFilter, search]);
 
   const pendingOnPage = allBookings.filter((booking) => booking.status === "pending").length;
-  const checkedBookings = filtered.filter((booking) => checked.has(booking.id));
+  const checkedBookings = allBookings.filter((booking) => checked.has(booking.id));
   const checkedPending = checkedBookings.filter((booking) => booking.status === "pending");
 
   const handleAccept = async (booking: Booking) => {
@@ -237,7 +236,7 @@ export default function BookingsPage() {
     try {
       const blob = await exportAdminXls({
         url: "/admin/bookings/export",
-        params: { status: statusFilter },
+        params: bookingListFilters(statusFilter, search),
       }).unwrap();
       downloadBlob(blob, datedExportName("reservations-zwanga"));
     } catch (failure) {
@@ -366,14 +365,19 @@ export default function BookingsPage() {
           <div className={shared.toolbar}>
             <div className={shared.filterField}>
               <label className={shared.filterLabel} htmlFor="bookings-search">
-                Rechercher un passager (page affichée)
+                Rechercher un passager
               </label>
               <input
                 id="bookings-search"
                 className={shared.filterSearch}
                 placeholder="Nom ou téléphone"
+                maxLength={160}
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setPage(1);
+                  setChecked(new Set());
+                }}
               />
             </div>
             <div className={shared.filterField}>
@@ -450,16 +454,16 @@ export default function BookingsPage() {
 
         <DataTable
           caption="Réservations"
-          rows={filtered}
+          rows={allBookings}
           columns={columns}
           rowKey={(booking) => booking.id}
-          loading={isLoading}
+          loading={isLoading || searchPending || (!bookingsData && isFetching)}
           refreshing={isFetching && !isLoading}
           selected={checked}
           onSelectedChange={setChecked}
           empty={
             search.trim()
-              ? "Aucune réservation de cette page ne correspond à la recherche."
+              ? "Aucune réservation ne correspond à la recherche."
               : "Aucune réservation pour ce filtre."
           }
         />
@@ -470,7 +474,7 @@ export default function BookingsPage() {
           total={total}
           pageCount={allBookings.length}
           onChange={setPage}
-          disabled={isFetching}
+          disabled={isFetching || searchPending}
           noun="réservations"
         />
       </section>

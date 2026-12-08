@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "incremental": false },
+  "include": [
+    "../next-env.d.ts",
+    "../lib/features/kyc/manualKycApi.ts",
+    "../app/(admin)/users/ManualKycForm.tsx"
+  ],
+  "exclude": ["../node_modules"]
+}

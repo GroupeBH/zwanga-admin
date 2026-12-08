@@ -1,6 +1,7 @@
 import { baseApi } from "../api/baseApi";
 import type { Booking } from "../admin/types";
 import { listProvidesTags, unwrapList } from "@/lib/utils/toList";
+import { bookingListFilters } from "./bookingListFilters";
 
 export interface PaginatedBookingsResponse {
   bookings: Booking[];
@@ -13,23 +14,25 @@ export interface BookingsQueryParams {
   page?: number;
   limit?: number;
   status?: string;
+  search?: string;
 }
 
 export const bookingsApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
     // Get all bookings (admin only)
     getAllBookings: builder.query<PaginatedBookingsResponse, BookingsQueryParams | void>({
-      query: ({ page = 1, limit = 100, status } = {}) => ({
+      query: ({ page = 1, limit = 100, status, search } = {}) => ({
         url: "/admin/bookings",
-        params: { page, limit, ...(status && status !== "all" ? { status } : {}) },
+        params: { page, limit, ...bookingListFilters(status, search) },
       }),
       serializeQueryArgs: ({ queryArgs }) => {
         const args = queryArgs ?? {};
-        return `bookings-${args.page ?? 1}-${args.limit ?? 100}-${args.status ?? "all"}`;
+        return JSON.stringify(["bookings", args.page ?? 1, args.limit ?? 100, bookingListFilters(args.status, args.search)]);
       },
       forceRefetch({ currentArg, previousArg }) {
         return (
           currentArg?.status !== previousArg?.status ||
+          currentArg?.search?.trim() !== previousArg?.search?.trim() ||
           currentArg?.page !== previousArg?.page ||
           currentArg?.limit !== previousArg?.limit
         );

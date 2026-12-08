@@ -68,6 +68,7 @@ export const baseApi = createApi({
     "FieldAgents",
     "FleetRegistry",
     "AssetCredits",
+    "SmsMarketing",
   ],
   endpoints: () => ({}),
 });

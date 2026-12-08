@@ -60,6 +60,7 @@ import UserFinancialActions from "./UserFinancialActions";
 import UserKycDecision from "./UserKycDecision";
 import UserPhoneVerification from "./UserPhoneVerification";
 import UserReferrals from "./UserReferrals";
+import UserDriverCard from "./UserDriverCard";
 
 /* Une rubrique par sujet : un administrateur non technique trouve ce qu'il
    cherche sans faire défiler dix blocs. L'onglet actif vit dans l'URL
@@ -69,6 +70,7 @@ const TABS = [
   { id: "verifications", label: "Vérifications", icon: ShieldCheck },
   { id: "jetons", label: "Jetons", icon: Coins },
   { id: "parrainage", label: "Parrainage", icon: Users },
+  { id: "carte", label: "Carte professionnelle", icon: UserRound },
   { id: "activite", label: "Activité", icon: Activity },
   { id: "technique", label: "Données techniques", icon: Database },
 ] as const;
@@ -423,6 +425,7 @@ export default function UserDetailsPage({ userId }: { userId: string }) {
       )}
 
       {panel("jetons", <UserFinancialActions user={user} view="wallet" />)}
+      {panel("carte", user.role === "driver" ? <UserDriverCard userId={user.id} name={name} /> : <section className={shared.section}><p>Cette carte est réservée aux chauffeurs. Les cartes des agents se préparent dans « Agents de terrain ».</p></section>)}
 
       {panel(
         "parrainage",

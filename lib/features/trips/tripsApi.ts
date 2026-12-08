@@ -1,10 +1,15 @@
 import { baseApi } from "../api/baseApi";
-import type { Trip, PaginatedTripsResponse, TripStatus } from "../admin/types";
+import type { Trip, PaginatedTripsResponse, TripStatus, TripLifecycleStatus } from "../admin/types";
 import { listProvidesTags, unwrapList } from "@/lib/utils/toList";
 
 export interface TripsQueryParams {
   page?: number;
   limit?: number;
+}
+
+export interface TripsPageQueryParams extends TripsQueryParams {
+  search?: string;
+  lifecycleStatus?: TripLifecycleStatus | "all";
 }
 
 export interface StatementPerson {
@@ -102,10 +107,15 @@ export const tripsApi = baseApi.injectEndpoints({
 
     /* Meme liste, mais garde le total serveur pour paginer: la page Trajets ne
        doit plus se limiter aux 100 trajets les plus recents. */
-    getTripsPage: builder.query<{ trips: Trip[]; total: number | null }, TripsQueryParams>({
-      query: ({ page = 1, limit = 50 }) => ({
+    getTripsPage: builder.query<{ trips: Trip[]; total: number | null }, TripsPageQueryParams>({
+      query: ({ page = 1, limit = 50, search, lifecycleStatus }) => ({
         url: "/admin/trips",
-        params: { page, limit },
+        params: {
+          page,
+          limit,
+          search: search?.trim() || undefined,
+          lifecycleStatus: lifecycleStatus === "all" ? undefined : lifecycleStatus,
+        },
       }),
       transformResponse: (response: PaginatedTripsResponse | Trip[]) => ({
         trips: unwrapList<Trip>(response, "trips"),

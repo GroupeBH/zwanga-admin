@@ -1,0 +1,10 @@
+.bonus { border: 1px solid var(--color-border); border-radius: 16px; padding: 24px; display: grid; gap: 14px; }
+.bonus h4 { display: flex; gap: 10px; align-items: center; font-size: 1.1rem; margin: 0; }
+.bonus form { max-width: 640px; }
+.tableWrap { overflow-x: auto; }
+.table { width: 100%; border-collapse: collapse; text-align: left; font-size: .925rem; }
+.table caption { text-align: left; font-weight: 600; padding-bottom: 12px; }
+.table th, .table td { padding: 14px 12px; border-bottom: 1px solid var(--color-border); }
+.table thead th { font-size: .8rem; font-weight: 500; }
+.table td:nth-last-child(-n+2), .table thead th:nth-last-child(-n+2) { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { .bonus { padding: 16px; } }

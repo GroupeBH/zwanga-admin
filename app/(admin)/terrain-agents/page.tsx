@@ -15,8 +15,11 @@ import FieldAgentForm from "./FieldAgentForm";
 import MembersPanel from "./MembersPanel";
 import TargetsPanel from "./TargetsPanel";
 import ZonesPanel from "./ZonesPanel";
+import CardsPanel from "./CardsPanel";
+import RequestsPanel from "./RequestsPanel";
 import ReportsPanel from "./ReportsPanel";
 import PerformancePanel from "./PerformancePanel";
+import RankingPanel from "./RankingPanel";
 import TeamSwitcher, { StatusPill } from "./TeamSwitcher";
 import { FIELD_ROLES, currentMonth, formatNumber } from "./utils";
 
@@ -25,7 +28,7 @@ const shortMonth = (period: string) => {
   return new Intl.DateTimeFormat("fr-FR", { month: "short", year: "numeric" }).format(new Date(year, month - 1, 1));
 };
 
-type Tab = "members" | "targets" | "zones" | "reports" | "performance";
+type Tab = "members" | "targets" | "zones" | "cards" | "requests" | "reports" | "performance" | "ranking";
 
 export default function TerrainAgentsPage() {
   const { data: profile, isLoading: loadingProfile } = useGetCurrentUserProfileQuery();
@@ -91,7 +94,10 @@ export default function TerrainAgentsPage() {
     { id: "members", label: "Membres", short: "Membres", icon: <Users size={16} />, count: members?.items.length },
     { id: "targets", label: "Objectifs mensuels", short: "Objectifs", icon: <Target size={16} /> },
     { id: "zones", label: "Zones", short: "Zones", icon: <MapPinned size={16} /> },
+    { id: "cards", label: "Cartes d’agent", short: "Cartes", icon: <ShieldCheck size={16} /> },
+    { id: "requests", label: "Demandes", short: "Demandes", icon: <ClipboardList size={16} /> },
     { id: "reports", label: "Rapports", short: "Rapports", icon: <ClipboardList size={16} /> },
+    { id: "ranking", label: "Classement et bonus", short: "Classement", icon: <TrendingUp size={16} /> },
     { id: "performance", label: "Performances", short: "Perf.", icon: <BarChart3 size={16} /> },
   ];
 
@@ -164,7 +170,10 @@ export default function TerrainAgentsPage() {
                 period={period} onPeriodChange={setPeriod} onDirtyChange={setTargetsDirty} />
             )}
             {tab === "zones" && <ZonesPanel organizationId={team.id} members={members?.items ?? []} editable={teamActive} />}
+            {tab === "cards" && <CardsPanel key={team.id} organizationId={team.id} members={members?.items ?? []} />}
+            {tab === "requests" && <RequestsPanel key={team.id} organizationId={team.id} />}
             {tab === "reports" && <ReportsPanel organizationId={team.id} members={members?.items ?? []} />}
+            {tab === "ranking" && <RankingPanel />}
             {tab === "performance" && <PerformancePanel organizationId={team.id} />}
           </div>
         </section>

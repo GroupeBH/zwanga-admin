@@ -267,7 +267,7 @@ export const Topbar = () => {
 
       <div className={styles.right}>
         {marketer ? null : (
-        <Link href="/trips" className={styles.cta}>
+        <Link href="/trips" className={styles.cta} aria-label="Gérer les trajets">
           <Route size={16} aria-hidden="true" />
           <span>Gérer les trajets</span>
         </Link>

@@ -1,7 +1,8 @@
 import { baseApi } from "../api/baseApi";
 
 export type FieldOrganization = { id: string; displayName: string; status: string; partnerTypes: { type: string; status: string }[]; createdAt?: string };
-export type FieldAgent = { userId: string; name: string; phone: string | null; role: string; target: number | null; zones?: string[] };
+export type FieldCoverage = { latitude: number; longitude: number; radiusMeters: 5000 };
+export type FieldAgent = { userId: string; name: string; phone: string | null; role: string; target: number | null; zones?: string[]; coverage?: FieldCoverage | null };
 export type FieldDailyReport = { id: string; agentId: string; reportDate: string; contactsCount: number; zone: string | null; summary: string; obstacles: string | null; updatedAt: string };
 export type FieldTeam = {
   organization: { id: string; displayName: string; status: string };
@@ -67,8 +68,8 @@ export const fieldAgentsApi = baseApi.injectEndpoints({
       query: (organizationId) => `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/team`,
       providesTags: ["FieldAgents"],
     }),
-    setFieldZones: builder.mutation<{ agentId: string; zones: string[] }, { organizationId: string; agentId: string; zones: string[] }>({
-      query: ({ organizationId, agentId, zones }) => ({ url: `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/agents/${encodeURIComponent(agentId)}/zones`, method: "PUT", body: { zones } }),
+    setFieldZones: builder.mutation<{ agentId: string; zones: string[]; coverage: FieldCoverage | null }, { organizationId: string; agentId: string; zones: string[]; coverage: Omit<FieldCoverage, "radiusMeters"> | null }>({
+      query: ({ organizationId, agentId, zones, coverage }) => ({ url: `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/agents/${encodeURIComponent(agentId)}/zones`, method: "PUT", body: { zones, coverage } }),
       invalidatesTags: ["FieldAgents"],
     }),
     createFieldOrganization: builder.mutation<FieldOrganization, { displayName: string }>({
