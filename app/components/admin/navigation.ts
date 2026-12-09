@@ -118,6 +118,7 @@ export const navGroups: readonly NavGroup[] = [
       { label: "SMS marketing", href: "/sms-marketing", icon: MessageSquareText, keywords: "campagne sms message promotion relance envoi masse mobishastra désinscription" },
       { label: "Espaces partenaires", href: "/espaces-partenaires", icon: Building2, keywords: "organisations demandes activation affiliations flottes" },
       { label: "Agents de terrain", href: "/terrain-agents", icon: Megaphone, keywords: "recrutement crm" },
+      { label: "Demandes des agents", href: "/demandes-agents", icon: ClipboardList, keywords: "filleul réclamation rattachement carte correction" },
       { label: "Candidatures agents", href: "/candidatures", icon: UserPlus },
       { label: "Entreprises", href: "/companies", icon: Building2, keywords: "partenaires flottes b2b" },
     ],

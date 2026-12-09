@@ -14,6 +14,7 @@ const nextConfig = {
   async headers() {
     // Plateforme privée : on interdit l'indexation de toutes les réponses (pages, API, fichiers).
     return [
+      { source: '/admin-web-push-sw.js', headers: [{ key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' }] },
       {
         source: '/:path*',
         headers: [

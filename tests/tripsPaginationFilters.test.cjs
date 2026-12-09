@@ -83,6 +83,7 @@ function fixture() {
     if (name.endsWith('/Skeleton')) return { SkeletonList: () => React.createElement('span', null, 'LOADING_TRIPS') };
     if (name.endsWith('/apiErrors')) return { getApiErrorStatus: error => error?.status, getApiErrorMessage: (_error, fallback) => fallback };
     if (name.endsWith('/Feedback') || name.endsWith('/downloadBlob')) return {};
+    if (name.endsWith('/OngoingTripsMap')) return { OngoingTripsMap: () => null };
     if (name.endsWith('/TripStatement')) return { default: () => null };
     if (name.endsWith('.css')) return { default: {} };
     throw new Error(name);

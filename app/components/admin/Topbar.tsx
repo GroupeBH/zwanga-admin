@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useAdminWebPush } from "@/lib/features/notifications/webPush";
+import { notify } from "@/app/components/ui/Feedback";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Bell,
@@ -57,6 +59,10 @@ const NOTIFICATION_TARGETS: Array<{ pattern: RegExp; href: string }> = [
 const resolveNotificationTarget = (notification: AdminNotification) => {
   const type =
     typeof notification.data?.type === "string" ? notification.data.type : "";
+  if (type === "field_request_created") {
+    const id = notification.data?.requestId;
+    return typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id) ? `/demandes-agents?demande=${encodeURIComponent(id)}` : '/demandes-agents';
+  }
   const haystack = `${type} ${notification.title}`.toLowerCase();
   return (
     NOTIFICATION_TARGETS.find(({ pattern }) => pattern.test(haystack))?.href ??
@@ -72,10 +78,11 @@ export const Topbar = () => {
      le serveur a intervalle regulier tant qu'un onglet admin est ouvert. */
   const { data: profile } = useGetCurrentUserProfileQuery();
   const marketer = isMarketerRole(profile?.user.role);
+  const push = useAdminWebPush(profile?.user.id, profile?.user.role === "admin" || profile?.user.role === "super_admin");
   const { data: notificationsData, isLoading: isLoadingNotifications } =
     useGetNotificationsQuery(
       { limit: 20 },
-      { pollingInterval: 60_000, refetchOnFocus: true }
+      { pollingInterval: 15_000, skipPollingIfUnfocused: true, refetchOnFocus: true, refetchOnReconnect: true }
     );
   const [markNotificationsAsRead] = useMarkNotificationsAsReadMutation();
   const [markAllNotificationsAsRead, { isLoading: isMarkingAll }] =
@@ -123,6 +130,7 @@ export const Topbar = () => {
   const [logout, { isLoading: isLoggingOut }] = useLogoutMutation();
   const handleLogout = async () => {
     try {
+      await push.disable().catch(() => undefined);
       await logout().unwrap();
       // Supprimer les cookies d'authentification
       clearAuthTokens();
@@ -160,6 +168,16 @@ export const Topbar = () => {
 
   const notifications = notificationsData?.notifications ?? [];
   const unreadCount = notificationsData?.unreadCount ?? 0;
+  const seenRequests = useRef<{user?: string; ids: Set<string>} | null>(null);
+  useEffect(() => {
+    if (!notificationsData || !profile?.user.id) return;
+    const requests=notificationsData.notifications.filter(n=>n.data?.type==='field_request_created');
+    if (seenRequests.current?.user===profile.user.id) {
+      const fresh=requests.find(n=>!n.isRead && !seenRequests.current!.ids.has(n.id));
+      if (fresh) notify(<Link href={resolveNotificationTarget(fresh) ?? '/demandes-agents'}>{fresh.title} — Voir la demande</Link>,'info');
+    }
+    seenRequests.current={user:profile.user.id,ids:new Set(requests.map(n=>n.id))};
+  },[notificationsData,profile?.user.id]);
   const relativeFormatter = useMemo(
     () =>
       new Intl.DateTimeFormat("fr-CD", {
@@ -331,6 +349,12 @@ export const Topbar = () => {
                 ) : null}
               </div>
 
+              {!marketer && <div className={styles.pushSettings}>
+                <p>{push.active ? 'Alertes activées, même lorsque cet onglet est fermé.' : 'Recevoir les demandes des agents, même lorsque cet onglet est fermé.'}</p>
+                {push.available ? <button type="button" className={styles.ghostButton} disabled={push.busy || (!push.active && !push.configured)} onClick={() => void push.toggle()}>{push.busy ? 'Veuillez patienter…' : push.active ? 'Désactiver sur ce navigateur' : 'Activer les alertes navigateur'}</button> : <p>Ce navigateur ne permet pas les notifications push. Sur iPhone, ouvrez l’admin depuis l’écran d’accueil.</p>}
+                {push.available && push.configured === false && <p>Les alertes navigateur ne sont pas encore configurées.</p>}
+                {push.problem && <p role="alert">{push.problem}</p>}
+              </div>}
               {isLoadingNotifications ? (
                 <p className={styles.emptyPanel}>Chargement des notifications...</p>
               ) : notifications.length > 0 ? (

@@ -103,7 +103,7 @@ export const bookingsApi = baseApi.injectEndpoints({
       ],
     }),
 
-    // Cancel booking (passenger)
+    // Admin removal: retained history and durable notifications to both parties.
     cancelBooking: builder.mutation<Booking, string>({
       query: (bookingId) => ({
         url: `/admin/bookings/${bookingId}/cancel`,
@@ -112,7 +112,7 @@ export const bookingsApi = baseApi.injectEndpoints({
       invalidatesTags: (_result, _error, id) => [
         { type: "Bookings", id },
         { type: "Bookings", id: "LIST" },
-        { type: "Rides", id: "LIST" },
+        "Rides", // Includes the open trip statement, even after a lost response.
         "Dashboard",
       ],
     }),

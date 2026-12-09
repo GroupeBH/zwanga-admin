@@ -1,6 +1,7 @@
 /* Libellés lisibles pour les écrans Stores : les données importées gardent les
    codes officiels Google et Apple, l'interface les traduit sans les modifier. */
 
+import { applePerformancePoints } from './storePerformance';
 export type LabelTone = "good" | "warning" | "critical" | "neutral";
 export interface Fact {
   label: string;
@@ -52,6 +53,11 @@ export const METRIC_LABEL: Record<string, string> = {
   "google.userPerceivedCrashRate": "Taux de plantage ressenti",
   "google.anrRate": "Taux de blocage",
   "google.userPerceivedAnrRate": "Taux de blocage ressenti",
+  "google.slowStartRate": "Démarrages lents",
+  "google.slowRenderingRate20Fps": "Affichage lent (20 images/s)",
+  "google.slowRenderingRate30Fps": "Affichage lent (30 images/s)",
+  "google.excessiveWakeupRate": "Réveils excessifs",
+  "google.stuckBgWakelockRate": "Verrous prolongés en arrière-plan",
   "apple.first_time_downloads": "Premiers téléchargements",
   "apple.redownloads": "Retéléchargements",
   "apple.updates": "Mises à jour installées",
@@ -235,6 +241,32 @@ const versionOf = (value: unknown) =>
 export function describeVital(record: RecordLike): RecordView {
   const c = record.content ?? {};
   const available = c.state === "available";
+  if (c.category === 'beta_crash') return {
+    title: 'Retour de crash TestFlight', subtitle: 'Signalement transmis par un testeur, pas un comptage de tous les plantages',
+    status: { label: 'À examiner', tone: 'warning' },
+    facts: facts({ label: 'Date', value: formatDateTime(c.createdDate) },
+      { label: 'Build', value: text(c.version) || text(c.buildId) },
+      { label: 'Appareil', value: text(c.deviceModel) }, { label: 'Version du système', value: text(c.osVersion) },
+      { label: 'Architecture', value: text(c.architecture) },
+      { label: 'Temps depuis le lancement (ms)', value: text(c.appUptimeInMilliseconds) }),
+    notes: 'Identité et commentaire libre du testeur exclus. Consulter App Store Connect pour le journal de crash détaillé.',
+  };
+  if (c.category === 'beta_crash_summary') return {
+    title: 'Retours de crash TestFlight', status: { label: 'Import effectué', tone: 'good' },
+    facts: facts({ label: 'Signalements sur la période', value: text(c.count) },
+      { label: 'Du', value: formatDay(c.from) }, { label: 'Au', value: formatDay(c.to) }),
+    notes: 'Zéro signalement ne signifie pas zéro plantage. Les statistiques App Store et les retours TestFlight sont distincts.',
+  };
+  if (c.errorCode) return {
+    title: record.externalId, status: { label: 'Source indisponible', tone: 'warning' },
+    facts: facts({ label: 'Code de diagnostic', value: text(c.errorCode) }),
+    notes: 'Les autres sources ont été conservées. Vérifier les droits et la disponibilité des rapports avant de relancer.',
+  };
+  if (c.category === 'capability') return {
+    title: ({ 'apple.territories.capability': 'Disponibilité par territoire', 'apple.crash_analytics.capability': 'Statistiques de plantage Apple', 'google.error_issues.capability': 'Groupes d’erreurs Google', 'apple.sales.capability': 'Rapports de ventes Apple' } as Record<string, string>)[record.externalId] ?? record.externalId,
+    status: { label: 'Collecte effectuée', tone: 'good' }, facts: [],
+    notes: 'Consultez les relevés et leurs dates : une collecte réussie ne signifie pas que chaque journée contient des données.',
+  };
   if (c.category === "error_issue") {
     const first = versionOf(c.firstAppVersion), last = versionOf(c.lastAppVersion);
     const uri = text(c.issueUri);
@@ -255,12 +287,12 @@ export function describeVital(record: RecordLike): RecordView {
       title: "Performances iOS",
       subtitle: "Mesures Apple par version récente (énergie, lancement, mémoire)",
       status: available ? { label: "Données disponibles", tone: "good" } : { label: "Pas encore de données", tone: "neutral" },
-      facts: facts({ label: "Versions mesurées", value: Array.isArray(c.productData) ? String(c.productData.length) : "" }),
+      facts: facts({ label: "Versions mesurées", value: String(new Set(applePerformancePoints(c.productData).map(p => p.version)).size) }),
     };
   }
   return {
-    title: VITAL_SET_LABEL[record.externalId] ?? (humanize(record.externalId.replace(/MetricSet$/, "")) || "Mesure Android Vitals"),
-    subtitle: "Android Vitals (Google Play)",
+    title: VITAL_SET_LABEL[record.externalId.replace(/_by_version$/, '')] ?? (humanize(record.externalId.replace(/MetricSet$/, "")) || "Mesure Android Vitals"),
+    subtitle: record.externalId.endsWith('_by_version') ? 'Android Vitals — détail par build' : "Android Vitals (Google Play)",
     status: available ? { label: "Données disponibles", tone: "good" } : { label: "Pas encore de données", tone: "neutral" },
     facts: facts({ label: "Mesuré jusqu’au", value: formatDay(c.latestEndDate) }),
   };

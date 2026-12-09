@@ -25,6 +25,7 @@ import { getApiErrorMessage, getApiErrorStatus } from "@/lib/utils/apiErrors";
 import { datedExportName, downloadBlob } from "@/lib/utils/downloadBlob";
 
 import TripStatement from "../trips/TripStatement";
+import { OngoingTripsMap } from "@/app/components/admin/OngoingTripsMap";
 import shared from "../styles/page.module.css";
 
 import { SkeletonList } from "@/app/components/ui/Skeleton";
@@ -191,6 +192,7 @@ export function RidesPage() {
         <div className={shared.sectionHeader}>
           <div>
             <h1>Trajets publiés</h1>
+            <a href="/trips?vue=carte" className={shared.textLink}>Voir la carte des trajets en cours →</a>
             <p className={shared.filterSummary}>
               {total !== null
                 ? `${total.toLocaleString("fr-FR")} trajet${total > 1 ? "s" : ""} correspondant${total > 1 ? "s" : ""} · `
@@ -574,8 +576,10 @@ export function RidesPage() {
 }
 
 function RidesRoute() {
-  const fiche = useSearchParams().get("fiche");
-  if (fiche) return <TripStatement tripId={fiche} />;
+  const params = useSearchParams();
+  const fiche = params.get("fiche");
+  if (fiche) return <TripStatement key={fiche} tripId={fiche} />;
+  if (params.get("vue") === "carte") return <OngoingTripsMap />;
   return <RidesPage />;
 }
 

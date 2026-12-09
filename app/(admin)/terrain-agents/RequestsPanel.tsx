@@ -33,25 +33,27 @@ function ReviewDialog({ organizationId, request, status, onClose }: { organizati
   </Dialog>;
 }
 
-export default function RequestsPanel({ organizationId }: { organizationId: string }) {
-  const [status, setStatus] = useState('PENDING'), [kind, setKind] = useState(''), [page, setPage] = useState(1);
+export default function RequestsPanel({ organizationId, requestId }: { organizationId?: string; requestId?: string }) {
+  const [status, setStatus] = useState('PENDING'), [kind, setKind] = useState(organizationId ? '' : 'REFERRAL_CLAIM'), [page, setPage] = useState(1);
   const [decision, setDecision] = useState<{ request: FieldRequest; status: 'APPROVED' | 'REJECTED' } | null>(null);
   const [card, setCard] = useState<FieldRequest | null>(null);
-  const { currentData, error, isFetching, refetch } = useGetFieldRequestsQuery({ organizationId, status: status || undefined, kind: kind || undefined, page }, { pollingInterval: 30_000, skipPollingIfUnfocused: true, refetchOnFocus: true });
+  const { currentData, error, isFetching, refetch } = useGetFieldRequestsQuery({ organizationId, requestId, status: requestId ? undefined : status || undefined, kind: requestId ? undefined : kind || undefined, page }, { pollingInterval: 30_000, skipPollingIfUnfocused: true, refetchOnFocus: true });
   return <div className={styles.panelBody}>
-    <h3>Demandes des agents</h3><p className={shared.mutedText}>Examinez les corrections de carte et les filleuls réclamés. Chaque décision est conservée avec votre réponse.</p>
-    <div className={formStyles.actions}>
+    {organizationId && <h3>Demandes des agents</h3>}<p className={shared.mutedText}>Examinez les corrections de carte et les filleuls réclamés. Chaque décision est conservée avec votre réponse.</p>
+    {typeof currentData?.pendingCount === 'number' && <p><strong>{currentData.pendingCount} demande(s) en attente dans toutes les équipes</strong></p>}
+    {requestId && <a className={shared.textLink} href="/demandes-agents">Voir toutes les demandes →</a>}
+    {!requestId && <div className={formStyles.actions}>
       <label>Type <select value={kind} onChange={event => { setKind(event.target.value); setPage(1); }}><option value="">Toutes les demandes</option><option value="CARD_CHANGE">Cartes d’agent</option><option value="REFERRAL_CLAIM">Filleuls réclamés</option></select></label>
       <label>Statut <select value={status} onChange={event => { setStatus(event.target.value); setPage(1); }}><option value="PENDING">En attente</option><option value="APPROVED">Acceptées / traitées</option><option value="REJECTED">Refusées</option><option value="">Tous</option></select></label>
       <button type="button" className={shared.secondaryButton} disabled={isFetching} onClick={() => refetch()}>Actualiser</button>
-    </div>
+    </div>}
     {isFetching && !currentData && <p>Chargement…</p>}{error && <p role="alert" className={styles.inlineAlert}>{getApiErrorMessage(error, 'Demandes indisponibles.')}</p>}
     {currentData?.items.length === 0 && <p className={shared.mutedText}>Aucune demande pour ces filtres.</p>}
     {currentData?.items.map(request => <article key={request.id} className={formStyles.request}>
-      <header><strong>{request.agentName}</strong><span>{request.kind === 'CARD_CHANGE' ? 'Correction de carte' : 'Rattachement de filleul'} · {new Date(request.createdAt).toLocaleDateString('fr-FR')}</span></header>
+      <header><strong>{request.agentName}</strong>{!organizationId && <span>{request.organizationName}</span>}<span>{request.kind === 'CARD_CHANGE' ? 'Correction de carte' : 'Rattachement de filleul'} · {new Date(request.createdAt).toLocaleDateString('fr-FR')}</span></header>
       {request.kind === 'REFERRAL_CLAIM' && <p><strong>Compte réclamé : {request.targetFirstName} {request.targetLastName}</strong><small className={shared.mutedText}> · {request.targetUserId}</small></p>}
       <p className={formStyles.message}>{request.message}</p>
-      {request.reviewNote && <p><strong>Réponse :</strong> {request.reviewNote}</p>}
+      {request.reviewNote && <p><strong>Réponse :</strong> {request.reviewNote}<br /><small>{request.reviewerName || "Admin"} · {request.reviewedAt && new Date(request.reviewedAt).toLocaleString("fr-FR", { timeZone: "Africa/Kinshasa" })}</small></p>}
       <div className={formStyles.actions}>
         {request.kind === 'CARD_CHANGE' && <button type="button" className={shared.secondaryButton} onClick={() => setCard(request)}>Ouvrir la carte</button>}
         {request.status === 'PENDING' ? <>
@@ -61,7 +63,7 @@ export default function RequestsPanel({ organizationId }: { organizationId: stri
       </div>
     </article>)}
     {(page > 1 || currentData?.hasMore) && <div className={formStyles.actions}><button type="button" className={shared.secondaryButton} disabled={page === 1 || isFetching} onClick={() => setPage(page - 1)}>Précédent</button><span>Page {page}</span><button type="button" className={shared.secondaryButton} disabled={!currentData?.hasMore || isFetching} onClick={() => setPage(page + 1)}>Suivant</button></div>}
-    {decision && <ReviewDialog organizationId={organizationId} {...decision} onClose={() => setDecision(null)} />}
-    {card && <CardEditorDialog organizationId={organizationId} agentId={card.agentId} name={card.agentName} onClose={() => setCard(null)} />}
+    {decision && <ReviewDialog organizationId={organizationId ?? decision.request.organizationId} {...decision} onClose={() => setDecision(null)} />}
+    {card && <CardEditorDialog organizationId={organizationId ?? card.organizationId} agentId={card.agentId} name={card.agentName} onClose={() => setCard(null)} />}
   </div>;
 }

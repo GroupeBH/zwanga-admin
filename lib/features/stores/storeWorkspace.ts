@@ -33,6 +33,8 @@ export function storeWorkspaceQuery(state: StoreWorkspaceState) {
 }
 export function storeIssueMessage(code: string | null) {
   const messages: Record<string, string> = {
+    STORE_PARTIAL_IMPORT: 'Certaines sources ont été importées, mais d’autres restent indisponibles. Consultez les codes de diagnostic dans Performances avant de relancer.',
+    PROVIDER_DUPLICATE_ROW: 'Le store a renvoyé des lignes répétées. La partition incomplète a été ignorée ; les données précédentes sont conservées.',
     STORE_DISABLED: 'Cette intégration est désactivée. Un administrateur peut l’activer dans Configuration.',
     STORE_NOT_CONFIGURED: 'Les accès serveur de cette plateforme sont incomplets.',
     STORE_INTEGRATION_NOT_INITIALIZED: 'Cette intégration n’est pas initialisée en base. Vérifiez les migrations du backend.',

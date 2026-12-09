@@ -378,3 +378,6 @@
 .cta:hover {
   filter: brightness(1.08);
 }
+
+.pushSettings { padding: 12px 16px; border-bottom: 1px solid var(--border-color, #ddd); font-size: .85rem; }
+.pushSettings p { margin: 0 0 8px; }

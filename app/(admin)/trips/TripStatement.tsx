@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import TripRouteMap from "@/app/components/admin/TripRouteMap";
 import { useGetTripStatementQuery, type StatementPerson, type TripStatement } from "@/lib/features/trips/tripsApi";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
 import shared from "../styles/page.module.css";
 import styles from "./TripStatement.module.css";
+import RemoveTripBooking from "./RemoveTripBooking";
 
 const tripStatus: Record<string, string> = {
   upcoming: "À venir",
@@ -118,6 +120,8 @@ function Sheet({
         {trip.description ? <p className={styles.description}>{trip.description}</p> : null}
       </header>
 
+      <TripRouteMap key={trip.id} tripId={trip.id} />
+
       <section className={styles.gain} aria-labelledby="zwanga-gain">
         <p id="zwanga-gain" className={styles.gainLabel}>Gain Zwanga sur les réservations</p>
         <p className={booked.zwanga < 0 ? styles.gainValueNegative : styles.gainValue}>{money(booked.zwanga)}</p>
@@ -192,6 +196,7 @@ function Sheet({
                   <th>Conducteur</th>
                   <th>Zwanga</th>
                   <th>Parrain</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -212,6 +217,7 @@ function Sheet({
                       {line.referral > 0 ? money(line.referral) : "—"}
                       {line.referrer ? <small>{nameOf(line.referrer)} · {referralState[line.referralState]}</small> : null}
                     </td>
+                    <td><RemoveTripBooking bookingId={line.id} passengerName={nameOf(line.passenger)} canCancel={line.canCancel === true} /></td>
                   </tr>
                 ))}
               </tbody>

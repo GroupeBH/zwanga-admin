@@ -6,6 +6,7 @@ export type StoreTask =
 export interface StoreStatus {
   enabled: boolean;
   scheduled: boolean;
+  executor?: 'bullmq' | 'api_cron';
   permissions: string[];
   features?: {
     mobileOperations: boolean;
@@ -206,6 +207,10 @@ export const storesApi = baseApi.injectEndpoints({
       query: (params) => ({ url: prefix + "/analytics/downloads", params }),
       providesTags: ["StoreManagement"],
     }),
+    getStoreCountries: builder.query<{ items: { platform: StorePlatform; metric: string; country: string | null; value: string }[]; hasMore: boolean; from: string; to: string }, Params>({
+      query: (params) => ({ url: prefix + '/analytics/countries', params }),
+      providesTags: ['StoreManagement'],
+    }),
     getStoreRecords: builder.query<Page<StoreRecord>, Params>({
       query: (params) => ({ url: prefix + "/records", params }),
       providesTags: ["StoreManagement"],
@@ -268,7 +273,7 @@ export const storesApi = baseApi.injectEndpoints({
       }),
       invalidatesTags: ["StoreManagement"],
     }),
-    requestAppleAnalytics: builder.mutation<StoreJob, { requestId: string }>({
+    requestAppleAnalytics: builder.mutation<StoreJob, { requestId: string; accessType?: 'ONGOING' | 'ONE_TIME_SNAPSHOT' }>({
       query: (body) => ({
         url: prefix + "/apple/analytics-request",
         method: "POST",
@@ -358,6 +363,7 @@ export const {
   useRetryStoreSyncMutation,
   useReplyStoreReviewMutation,
   useRequestAppleAnalyticsMutation,
+  useGetStoreCountriesQuery,
   useGetStoreReviewQuery,
   useGetStoreIntegrationsQuery,
   useGetStoreResourceQuery,

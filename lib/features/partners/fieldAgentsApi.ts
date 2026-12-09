@@ -3,7 +3,11 @@ import { baseApi } from "../api/baseApi";
 export type FieldOrganization = { id: string; displayName: string; status: string; partnerTypes: { type: string; status: string }[]; createdAt?: string };
 export type FieldCoverage = { latitude: number; longitude: number; radiusMeters: 5000 };
 export type FieldAgent = { userId: string; name: string; phone: string | null; role: string; target: number | null; zones?: string[]; coverage?: FieldCoverage | null };
-export type FieldDailyReport = { id: string; agentId: string; reportDate: string; contactsCount: number; zone: string | null; summary: string; obstacles: string | null; updatedAt: string };
+/** Derniere version d'un rapport ; revisionCount et modifiedAt viennent du serveur avec l'historique des modifications. */
+export type FieldDailyReport = { id: string; agentId: string; agentName?: string | null; reportDate: string; contactsCount: number; zone: string | null; summary: string; obstacles: string | null; updatedAt: string; createdAt?: string; modifiedAt?: string | null; revisionCount?: number };
+export type FieldReportsQuery = { organizationId: string; search?: string; createdFrom?: string; createdTo?: string; filter?: "all" | "modified"; page?: number; limit?: number };
+export type FieldReportVersion = { revision: number; contactsCount: number; zone: string | null; summary: string; obstacles: string | null; createdAt: string };
+export type FieldReportRevisions = { report: FieldDailyReport; items: FieldReportVersion[] };
 export type FieldTeam = {
   organization: { id: string; displayName: string; status: string };
   myRole: string;
@@ -60,8 +64,32 @@ export const fieldAgentsApi = baseApi.injectEndpoints({
       query: ({ organizationId, period }) => `/partners/admin/organizations/${organizationId}/members?period=${encodeURIComponent(period)}`,
       providesTags: ["FieldAgents"],
     }),
-    getAdminFieldReports: builder.query<{ items: FieldDailyReport[] }, string>({
-      query: (organizationId) => `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/reports`,
+    getAdminFieldReports: builder.query<{ items: FieldDailyReport[]; total: number; page: number; limit: number }, string | FieldReportsQuery>({
+      query: (args) => {
+        if (typeof args === "string") return `/partners/admin/organizations/${encodeURIComponent(args)}/field/reports`;
+        const { organizationId, search, createdFrom, createdTo, ...params } = args;
+        return { url: `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/reports`,
+          params: { ...params, search: search?.trim() || undefined, createdFrom: createdFrom || undefined, createdTo: createdTo || undefined } };
+      },
+      providesTags: ["FieldAgents"],
+    }),
+    downloadFieldReportPdf: builder.mutation<Blob, { organizationId: string; reportId: string }>({
+      query: ({ organizationId, reportId }) => ({
+        url: `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/reports/${encodeURIComponent(reportId)}/pdf`,
+        responseHandler: async (response) => {
+          if (!response.ok) {
+            const error = await response.json().catch(() => null);
+            throw new Error(typeof error?.message === "string" ? error.message : "Téléchargement du rapport impossible.");
+          }
+          if (!response.headers.get("content-type")?.includes("application/pdf")) throw new Error("Le serveur n’a pas renvoyé un PDF.");
+          return response.blob();
+        },
+      }),
+    }),
+    // Toutes les versions d'un rapport, de la plus recente a la plus ancienne (admins Zwanga seulement).
+    // `versions` ne part pas dans l'URL : il change quand l'agent modifie le rapport, ce qui recharge l'historique.
+    getAdminFieldReportRevisions: builder.query<FieldReportRevisions, { organizationId: string; reportId: string; versions: number }>({
+      query: ({ organizationId, reportId }) => `/partners/admin/organizations/${encodeURIComponent(organizationId)}/field/reports/${encodeURIComponent(reportId)}/revisions`,
       providesTags: ["FieldAgents"],
     }),
     getAdminFieldTeam: builder.query<FieldTeam, string>({
@@ -91,4 +119,4 @@ export const fieldAgentsApi = baseApi.injectEndpoints({
   }),
 });
 
-export const { useGetFieldOrganizationsQuery, useGetPartnerOrganizationsQuery, useGetCompanyOrganizationsQuery, useGetPartnerOrganizationMembersQuery, useActivatePartnerOrganizationMutation, useCreateCompanyOrganizationMutation, useAddCompanyManagerMutation, useRemoveCompanyManagerMutation, useGetFieldMembersQuery, useLazyGetFieldMembersQuery, useGetAdminFieldReportsQuery, useGetAdminFieldTeamQuery, useSetFieldZonesMutation, useCreateFieldOrganizationMutation, useCreateFieldAgentMutation, useRemoveFieldAgentMutation, useSetFieldTargetMutation } = fieldAgentsApi;
+export const { useGetFieldOrganizationsQuery, useGetPartnerOrganizationsQuery, useGetCompanyOrganizationsQuery, useGetPartnerOrganizationMembersQuery, useActivatePartnerOrganizationMutation, useCreateCompanyOrganizationMutation, useAddCompanyManagerMutation, useRemoveCompanyManagerMutation, useGetFieldMembersQuery, useLazyGetFieldMembersQuery, useGetAdminFieldReportsQuery, useDownloadFieldReportPdfMutation, useGetAdminFieldReportRevisionsQuery, useGetAdminFieldTeamQuery, useSetFieldZonesMutation, useCreateFieldOrganizationMutation, useCreateFieldAgentMutation, useRemoveFieldAgentMutation, useSetFieldTargetMutation } = fieldAgentsApi;

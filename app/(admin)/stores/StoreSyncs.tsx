@@ -66,16 +66,16 @@ export function StoreSyncs({ status, permissions, platform, period, page, setPag
       notify(getApiErrorMessage(error, "Relance non confirmée. Actualisez la liste avant de recommencer."), "error");
     }
   };
-  const askApple = async () => {
+  const askApple = async (accessType: 'ONGOING' | 'ONE_TIME_SNAPSHOT' = 'ONGOING') => {
     const confirmed = await confirmAction({
       title: "Demander les rapports à Apple ?",
-      message: "Apple commencera à produire chaque jour les rapports de téléchargements et d’usage de l’app. Les premiers chiffres peuvent mettre plusieurs jours à arriver.",
+      message: accessType === 'ONE_TIME_SNAPSHOT' ? 'Demander un instantané historique disponible chez Apple. Il sera importé lors des prochains imports. Les limites de conservation et de confidentialité Apple restent applicables ; un instantané déjà existant sera réutilisé.' : "Apple commencera à produire chaque jour les rapports de téléchargements et d’usage de l’app. Les premiers chiffres peuvent mettre plusieurs jours à arriver.",
       confirmLabel: "Demander les rapports",
     });
     if (!confirmed) return;
     try {
-      await requestApple({ requestId: intent.current.id("apple-analytics") }).unwrap();
-      intent.current.complete("apple-analytics");
+      await requestApple({ requestId: intent.current.id(`apple-analytics:${accessType}`), accessType }).unwrap();
+      intent.current.complete(`apple-analytics:${accessType}`);
       notify("Demande envoyée à Apple. Les premiers rapports arriveront dans quelques jours.", "success");
     } catch (error) {
       notify(getApiErrorMessage(error, "Demande non confirmée. Consultez la liste des imports avant de recommencer."), "error");
@@ -88,6 +88,7 @@ export function StoreSyncs({ status, permissions, platform, period, page, setPag
         <section className={styles.panel}>
           <div>
             <h2>Importer maintenant</h2>
+            <p className={styles.muted}>Exécuteur configuré : {status.executor === 'bullmq' ? 'worker BullMQ' : 'planificateur API'}. Cette indication ne confirme pas que le processus est en ligne ; consultez la progression des imports.</p>
             <p className={styles.muted}>
               {status.scheduled
                 ? "Les imports automatiques tournent en continu. Lancez-en un pour avoir tout de suite les derniers chiffres"
@@ -161,6 +162,7 @@ export function StoreSyncs({ status, permissions, platform, period, page, setPag
           <button type="button" className={appleNeeded ? shared.primaryButton : shared.secondaryButton} disabled={requesting.isLoading} onClick={() => void askApple()}>
             Demander les rapports Apple
           </button>
+          <button type="button" className={shared.secondaryButton} disabled={requesting.isLoading} onClick={() => void askApple('ONE_TIME_SNAPSHOT')}>Demander l’historique Apple</button>
         </section>
       ) : null}
 

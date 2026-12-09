@@ -18,6 +18,7 @@ import { StoreTrend } from "./StoreTrend";
 import { StoreDownloads } from "./StoreDownloads";
 import { StoreVersionComparison } from "./StoreVersions";
 import { Pagination } from "./StorePagination";
+import { StoreCountries } from './StoreCountries';
 
 type Filters = { from: string; to: string; platform?: StorePlatform; country?: string; version?: string };
 
@@ -92,6 +93,7 @@ export function StoreIndicators({ filters, metric, setMetric, selectDay }: {
       </section>
 
       <StoreDownloads filters={filters} selectDay={selectDay} />
+      <StoreCountries key={JSON.stringify(filters)} filters={filters} />
 
       <StoreVersionComparison from={filters.from} to={filters.to} defaultPlatform={filters.platform} catalog={catalog.data ?? []} />
 

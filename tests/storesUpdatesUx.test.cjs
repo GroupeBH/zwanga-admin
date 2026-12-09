@@ -30,7 +30,58 @@ function load(file, mocks = {}) {
 }
 
 const labels = load('lib/features/stores/storeLabels.ts');
+const performance = load('lib/features/stores/storePerformance.ts');
 const releases = load('lib/features/appUpdates/releaseState.ts');
+
+const powerData = [{ platform: 'iOS', metricCategories: [{ identifier: 'LAUNCH', metrics: [{ identifier: 'launchTime', unit: { displayName: 'ms' }, datasets: [{ filterCriteria: { device: 'all_iphones', percentile: 'percentile.fifty' }, points: [{ version: '1.0', value: 0 }, { version: '2.0', value: 25 }, { version: '3.0', value: null }] }, { filterCriteria: { device: 'all_iphones', percentile: 'percentile.ninety' }, points: [{ version: '2.0', value: 50 }] }] }] }] }];
+test('Apple performance counts versions, not platforms, retaining units and percentiles', () => {
+  const points = performance.applePerformancePoints(powerData);
+  assert.equal(points.length, 3);
+  assert.equal(points[0].value, 0);
+  assert.equal(points[2].percentile, 'percentile.ninety');
+  assert.equal(points[1].unit, 'ms');
+  const view = labels.describeVital({ platform: 'apple', externalId: 'apple.power_performance', content: { state: 'available', productData: powerData } });
+  assert.equal(view.facts.find(f => f.label === 'Versions mesurées').value, '2');
+  assert.deepEqual(performance.applePerformancePoints(null), []);
+});
+test('Apple feedback is not confused with Power metrics or a complete crash counter', () => {
+  const view = labels.describeVital({ platform: 'apple', content: { category: 'beta_crash', version: '182', deviceModel: 'iPhone', osVersion: '18.5', createdDate: '2026-11-02T10:00:00Z' } });
+  assert.equal(view.title, 'Retour de crash TestFlight');
+  assert.ok(view.facts.some(f => f.label === 'Build' && f.value === '182'));
+  assert.match(view.notes, /App Store Connect/);
+  const error = labels.describeVital({ platform: 'apple', externalId: 'apple.beta_crashes.capability', content: { errorCode: 'PROVIDER_PERMISSION_DENIED' } });
+  assert.equal(error.status.label, 'Source indisponible');
+});
+test('Apple performance table renders all measurements without summing percentiles', () => {
+  const { StorePerformanceDetails } = load('app/(admin)/stores/StorePerformanceDetails.tsx');
+  const html = renderToStaticMarkup(React.createElement(StorePerformanceDetails, { data: powerData }));
+  assert.match(html, /Temps de lancement/);
+  assert.match(html, /P50 \(médiane\)/);
+  assert.match(html, /P90/);
+  assert.match(html, /25/);
+  assert.match(html, /50/);
+  assert.doesNotMatch(html, />75</);
+});
+test('country view forwards filters, distinguishes stores and handles missing/error states', () => {
+  const filters = { from: '2026-11-01', to: '2026-11-02', platform: 'apple', country: 'COD' };
+  let received;
+  let result = { currentData: { items: [{ platform: 'apple', metric: 'apple.first_time_downloads', country: 'COD', value: '12' }], hasMore: true } };
+  const { StoreCountries } = load('app/(admin)/stores/StoreCountries.tsx', {
+    '@/lib/features/stores/storesApi': { useGetStoreCountriesQuery: params => { received = params; return result; } },
+    '@/lib/utils/apiErrors': { getApiErrorMessage: (_, fallback) => fallback },
+  });
+  let html = renderToStaticMarkup(React.createElement(StoreCountries, { filters }));
+  assert.deepEqual(received, { ...filters, page: 1, limit: 25 });
+  assert.match(html, /App Store · Premiers téléchargements/);
+  assert.match(html, /COD/);
+  result = { currentData: { items: [], hasMore: false } };
+  html = renderToStaticMarkup(React.createElement(StoreCountries, { filters }));
+  assert.match(html, /Aucun rapport/);
+  result = { error: {} };
+  html = renderToStaticMarkup(React.createElement(StoreCountries, { filters }));
+  assert.match(html, /role="alert"/);
+  assert.doesNotMatch(html, /Aucun rapport/);
+});
 
 /* ------------------------------------------------------------- libellés */
 

@@ -1,122 +1,219 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { MapPin } from "lucide-react";
-
-import { getTripLifecycleStatus } from "@/lib/features/admin/insights";
-import type { Trip } from "@/lib/features/admin/types";
-import { osmEmbedUrl, osmOpenUrl, toLatLng } from "@/lib/utils/geo";
-
-import { RecordLink, tripFicheHref, userFicheHref } from "./RecordLinks";
+import { useGetOngoingTripMapQuery } from "@/lib/features/trips/tripMapApi";
+import {
+  isLivePosition,
+  VEHICLE_TYPES,
+  vehicleLabel,
+  vehicleSvg,
+} from "@/lib/features/trips/tripMapModel";
+import { useMapFreshness } from "@/lib/features/trips/useMapFreshness";
+import GoogleTripMap from "./GoogleTripMap";
+import styles from "./TripMaps.module.css";
 import shared from "@/app/(admin)/styles/page.module.css";
 
-interface OngoingTripsMapProps {
-  readonly trips: Trip[];
-}
-
-export const OngoingTripsMap = ({ trips }: OngoingTripsMapProps) => {
-  const located = useMemo(
+export const OngoingTripsMap = () => {
+  const [selectedId, setSelectedId] = useState<string | null>(null),
+    [type, setType] = useState("all");
+  const {
+    currentData: data,
+    isFetching,
+    isError,
+    fulfilledTimeStamp,
+    refetch,
+  } = useGetOngoingTripMapQuery(undefined, {
+    pollingInterval: 5000,
+    skipPollingIfUnfocused: true,
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
+    refetchOnMountOrArgChange: true,
+  });
+  const { now, fresh, online } = useMapFreshness(fulfilledTimeStamp, isError);
+  const items = useMemo(
     () =>
-      trips
-        .filter((trip) => getTripLifecycleStatus(trip) === "ongoing")
-        .map((trip) => ({
-          trip,
-          point:
-            toLatLng(trip.currentLocation) ??
-            toLatLng(trip.departureCoordinates),
-        }))
-        .filter(
-          (item): item is { trip: Trip; point: NonNullable<ReturnType<typeof toLatLng>> } =>
-            Boolean(item.point)
-        ),
-    [trips]
+      (data?.items ?? []).filter(
+        (trip) =>
+          type === "all" ||
+          (type === "other"
+            ? !VEHICLE_TYPES.some((item) => item.value === trip.vehicleType)
+            : trip.vehicleType === type),
+      ),
+    [data, type],
   );
-  const ongoingCount = trips.filter(
-    (trip) => getTripLifecycleStatus(trip) === "ongoing"
-  ).length;
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected =
-    located.find((item) => item.trip.id === selectedId) ?? located[0] ?? null;
-
+  const markers = useMemo(
+    () =>
+      items
+        .filter(
+          (trip) =>
+            fresh && isLivePosition(trip, now, data?.maxAgeSeconds ?? 90),
+        )
+        .map((trip) => ({
+          id: trip.id,
+          position: trip.currentPosition!,
+          title: `${vehicleLabel(trip.vehicleType)} · ${trip.driverName} · ${trip.departureLocation} → ${trip.arrivalLocation}`,
+          vehicleType: trip.vehicleType,
+          selected: trip.id === selectedId,
+        })),
+    [items, fresh, now, data?.maxAgeSeconds, selectedId],
+  );
+  const locatedIds = new Set(markers.map((marker) => marker.id));
   return (
-    <section className={shared.section} id="carte">
-      <div className={shared.sectionHeader}>
+    <div className={shared.page}>
+      <a href="/trips" className={shared.textLink}>
+        ← Liste des trajets
+      </a>
+      <header className={styles.header}>
         <div>
-          <h2>Carte des trajets en cours</h2>
-          <p className={shared.filterSummary}>
-            {ongoingCount} trajet{ongoingCount > 1 ? "s" : ""} en cours
-            {located.length > 0
-              ? ` · ${located.length} avec une position connue`
-              : ""}
+          <h1>Trajets en cours</h1>
+          <p className={shared.mutedText}>
+            {data
+              ? `${data.total} trajet(s) en cours · ${markers.length} position(s) récente(s) affichée(s)`
+              : "Chargement des trajets…"}
           </p>
         </div>
+        <button
+          type="button"
+          className={shared.secondaryButton}
+          disabled={isFetching}
+          onClick={() => refetch()}
+        >
+          Actualiser
+        </button>
+      </header>
+      <div className={styles.toolbar}>
+        <label>
+          Type de véhicule{" "}
+          <select
+            value={type}
+            onChange={(event) => {
+              setType(event.target.value);
+              setSelectedId(null);
+            }}
+          >
+            <option value="all">Tous les véhicules</option>
+            {VEHICLE_TYPES.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+            <option value="other">Autres / non renseignés</option>
+          </select>
+        </label>
+        <p className={shared.mutedText}>Actualisation toutes les 5 secondes</p>
       </div>
-      <p className={shared.helpText}>
-        <MapPin size={16} aria-hidden="true" />
-        <span>
-          La carte utilise la dernière position reçue, ou le point de départ
-          s’il n’y a pas encore de GPS. Ce n’est pas un suivi Socket.io en
-          direct : la liste se rafraîchit avec les trajets déjà chargés.
-        </span>
-      </p>
-      {located.length === 0 ? (
-        <p className={shared.emptyState}>
-          {ongoingCount === 0
-            ? "Aucun trajet en cours pour le moment."
-            : "Des trajets sont en cours, mais aucune coordonnée n’est encore disponible dans cette liste."}
+      {!online ? (
+        <p role="alert" className={shared.errorText}>
+          Hors connexion : positions masquées jusqu’à la reconnexion.
         </p>
-      ) : (
-        <div className={shared.mapSplit}>
-          <div className={shared.mapFrame}>
-            {selected ? (
-              <iframe
-                title={`Carte du trajet ${selected.trip.departureLocation} vers ${selected.trip.arrivalLocation}`}
-                src={osmEmbedUrl(selected.point)}
-                loading="lazy"
-              />
-            ) : null}
-          </div>
-          <ul className={shared.mapList}>
-            {located.map(({ trip, point }) => {
-              const driverName = trip.driver
-                ? `${trip.driver.firstName} ${trip.driver.lastName}`
-                : "Conducteur inconnu";
-              const isActive = selected?.trip.id === trip.id;
+      ) : isError ? (
+        <p role="alert" className={shared.errorText}>
+          Impossible d’actualiser les trajets. Les positions sont masquées ;
+          réessayez.
+        </p>
+      ) : data && !fresh ? (
+        <p role="status" className={shared.mutedText}>
+          Actualisation en attente : positions temporairement masquées.
+        </p>
+      ) : null}
+      <div className={styles.workspace}>
+        <GoogleTripMap
+          markers={markers}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          fitVersion={type}
+          label="Google Maps : positions des véhicules en trajet"
+        />
+        <aside className={styles.inspector} aria-label="Trajets sur la carte">
+          {!data && isFetching && <p role="status">Chargement…</p>}
+          {data && items.length === 0 && (
+            <p>
+              {data.total === 0
+                ? "Aucun trajet en cours pour le moment."
+                : "Aucun trajet pour ce type de véhicule."}
+            </p>
+          )}
+          <ul>
+            {items.map((trip) => {
+              const located = locatedIds.has(trip.id);
               return (
                 <li
                   key={trip.id}
-                  className={isActive ? shared.mapItemActive : shared.mapItem}
+                  className={selectedId === trip.id ? styles.selectedTrip : ""}
                 >
-                  <button type="button" onClick={() => setSelectedId(trip.id)}>
-                    <strong>
-                      {trip.departureLocation} → {trip.arrivalLocation}
-                    </strong>
-                    <span>{driverName}</span>
+                  <button
+                    type="button"
+                    aria-pressed={selectedId === trip.id}
+                    onClick={() => setSelectedId(trip.id)}
+                    className={styles.tripButton}
+                  >
+                    <span
+                      className={styles.vehicleGlyph}
+                      dangerouslySetInnerHTML={{
+                        __html: vehicleSvg(trip.vehicleType),
+                      }}
+                    />
+                    <span>
+                      <strong>
+                        {trip.departureLocation} → {trip.arrivalLocation}
+                      </strong>
+                      <span>{trip.driverName}</span>
+                      <small>
+                        {vehicleLabel(trip.vehicleType)}
+                        {trip.licensePlate ? ` · ${trip.licensePlate}` : ""}
+                      </small>
+                    </span>
                   </button>
-                  <span>
-                    <RecordLink href={userFicheHref(trip.driverId)}>
-                      Fiche conducteur
-                    </RecordLink>
-                    {" · "}
-                    <RecordLink href={tripFicheHref(trip.id)}>
-                      Fiche trajet
-                    </RecordLink>
-                    {" · "}
-                    <a
-                      href={osmOpenUrl(point)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className={shared.textLink}
-                    >
-                      Carte externe
-                    </a>
-                  </span>
+                  <p className={located ? styles.fresh : styles.unlocated}>
+                    {located
+                      ? "Position GPS récente"
+                      : trip.positionStatus === "missing"
+                        ? "Position GPS indisponible"
+                        : "Position GPS non actualisée"}
+                    {trip.lastLocationUpdateAt && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        {new Date(trip.lastLocationUpdateAt).toLocaleTimeString(
+                          "fr-FR",
+                          {
+                            timeZone: "Africa/Kinshasa",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                          },
+                        )}
+                      </>
+                    )}
+                  </p>
+                  <a
+                    href={`/trips?fiche=${encodeURIComponent(trip.id)}`}
+                    className={shared.textLink}
+                  >
+                    Voir le trajet et son itinéraire →
+                  </a>
                 </li>
               );
             })}
           </ul>
-        </div>
-      )}
-    </section>
+        </aside>
+      </div>
+      <div className={styles.legend}>
+        {VEHICLE_TYPES.map((item) => (
+          <span key={item.value}>
+            <span
+              aria-hidden
+              dangerouslySetInnerHTML={{ __html: vehicleSvg(item.value) }}
+            />
+            {item.label}
+          </span>
+        ))}
+      </div>
+      <p className={shared.mutedText}>
+        Les positions de plus de {data?.maxAgeSeconds ?? 90} secondes sont
+        retirées de la carte. Les trajets concernés restent consultables dans la
+        liste à droite.
+      </p>
+    </div>
   );
 };

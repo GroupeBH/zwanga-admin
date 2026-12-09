@@ -60,6 +60,7 @@ export interface TripStatement {
   openSeats: { seats: number; fare: number; driver: number; zwanga: number; note: string | null };
   bookings: Array<{
     id: string;
+    canCancel?: boolean;
     status: string;
     paymentMode: string;
     paymentStatus: string;

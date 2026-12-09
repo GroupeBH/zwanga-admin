@@ -31,6 +31,7 @@ import styles from "./stores.module.css";
 import { StatusBadge } from "./StoreCharts";
 import { Pagination } from "./StorePagination";
 import { useAdminDirectory } from "./useAdminDirectory";
+import { StorePerformanceDetails, StoreTerritories } from './StorePerformanceDetails';
 
 type Kind = "release" | "build" | "performance";
 const DESCRIBE: Record<Kind, (record: StoreRecord) => RecordView> = {
@@ -66,11 +67,25 @@ export function StoreRecordList({ kind, platform, page, setPage, editable, canMa
   editable: boolean;
   canManageTeam: boolean;
 }) {
-  const records = useGetStoreRecordsQuery({ kind, platform, page, limit: 25 });
+  const [category, setCategory] = useState('');
+  const [feedbackBuild, setFeedbackBuild] = useState('');
+  const selectedCategory = kind === 'performance' && category &&
+    (category !== 'beta_crash' || platform !== 'google') && (category !== 'error_issue' || platform !== 'apple') ? category : undefined;
+  const records = useGetStoreRecordsQuery({ kind, platform, page, limit: 25, category: selectedCategory,
+    version: selectedCategory === 'beta_crash' ? feedbackBuild.trim() || undefined : undefined });
   const team = useAdminDirectory(canManageTeam);
   const data = records.currentData;
   return (
     <section className={styles.panel} aria-busy={records.isFetching}>
+      {kind === 'performance' ? <label className={styles.field}><span>Type de signal</span>
+        <select value={selectedCategory ?? ''} onChange={e => { setCategory(e.target.value); setPage(1); }}>
+          <option value="">Toutes les performances</option>
+          {platform !== 'google' ? <option value="beta_crash">Retours de crash TestFlight</option> : null}
+          {platform !== 'apple' ? <option value="error_issue">Erreurs Android</option> : null}
+        </select></label> : null}
+      {selectedCategory === 'beta_crash' ? <label className={styles.field}><span>Build TestFlight</span>
+        <input value={feedbackBuild} maxLength={100} placeholder="Tous les builds, ou par exemple 182" onChange={e => { setFeedbackBuild(e.target.value); setPage(1); }} />
+      </label> : null}
       {records.error ? (
         <p role="alert" className={styles.alert}>
           {getApiErrorMessage(records.error, "Données indisponibles pour le moment.")}
@@ -95,6 +110,8 @@ export function StoreRecordList({ kind, platform, page, setPage, editable, canMa
                     <StatusBadge tone={view.status.tone}>{view.status.label}</StatusBadge>
                   </div>
                   <Facts facts={view.facts} />
+                  {record.externalId === 'apple.power_performance' ? <StorePerformanceDetails data={record.content.productData} /> : null}
+                  {kind === 'release' && record.platform === 'apple' ? <StoreTerritories data={record.content.territoryAvailability} /> : null}
                   {view.items?.length ? (
                     <ul className={styles.subItems}>
                       {view.items.map((item, index) => (

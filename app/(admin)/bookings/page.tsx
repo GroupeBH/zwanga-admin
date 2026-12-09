@@ -146,7 +146,7 @@ export default function BookingsPage() {
   const handleCancel = async (booking: Booking) => {
     const confirmed = await confirmAction({
       title: "Annuler cette réservation ?",
-      message: `${passengerName(booking)} · ${booking.numberOfSeats} place(s). Les places seront libérées pour d’autres passagers.`,
+      message: `${passengerName(booking)} · ${booking.numberOfSeats} place(s). La réservation sera conservée dans l’historique. Le conducteur et le passager seront notifiés. Le retrait est interdit après embarquement.`,
       confirmLabel: "Annuler la réservation",
       cancelLabel: "Garder",
       tone: "danger",

@@ -1,0 +1,231 @@
+.header,
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.header h1,
+.header h2 {
+  margin: 0 0 8px;
+}
+.header p,
+.toolbar p {
+  margin: 0;
+}
+.toolbar label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  font-size: 0.9rem;
+}
+.toolbar select {
+  min-height: 42px;
+  border: 1px solid var(--color-border);
+  background: var(--color-panel);
+  color: var(--color-text);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.mapWrap {
+  position: relative;
+  min-width: 0;
+  background: var(--color-panel);
+}
+.map {
+  width: 100%;
+  height: 600px;
+  color: #232323;
+}
+.detail .map {
+  height: 440px;
+}
+.mapMessage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  margin: 0;
+  text-align: center;
+  gap: 12px;
+}
+.mapMessage button,
+.recenter {
+  border: 1px solid #d8d8d8;
+  background: #fff;
+  color: #242424;
+  border-radius: 8px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.recenter {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  box-shadow: 0 2px 6px #0002;
+}
+.marker {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #252525;
+  background: white;
+  border: 2px solid #e46b00;
+  box-shadow: 0 3px 8px #0004;
+  transition:
+    transform 0.15s,
+    background-color 0.15s;
+}
+.markerSelected {
+  transform: scale(1.15);
+  background: #ff8000;
+  color: #171717;
+  border-color: #fff;
+}
+.endpoint {
+  width: 32px;
+  height: 32px;
+  border-color: #242424;
+  font: 700 14px system-ui;
+}
+.inspector {
+  background: var(--color-panel);
+  padding: 0 18px;
+  max-height: 600px;
+  overflow-y: auto;
+  border-left: 1px solid var(--color-border);
+}
+.inspector ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.inspector li {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.inspector li:last-child {
+  border-bottom: 0;
+}
+.selectedTrip {
+  box-shadow: inset 3px 0 var(--color-primary, #ff8000);
+  padding-left: 10px !important;
+}
+.tripButton {
+  border: 0;
+  background: none;
+  color: inherit;
+  display: flex;
+  gap: 10px;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+  padding: 0;
+}
+.tripButton strong {
+  display: block;
+  line-height: 1.5;
+}
+.tripButton span span,
+.tripButton small {
+  display: block;
+  margin-top: 5px;
+  color: var(--color-text-muted);
+}
+.vehicleGlyph {
+  flex-shrink: 0;
+  padding-top: 2px;
+  color: var(--color-primary, #ff8000);
+}
+.fresh,
+.unlocated {
+  font-size: 0.78rem;
+  margin: 12px 0 8px;
+}
+.fresh {
+  color: var(--color-success, #29946c);
+}
+.unlocated {
+  color: var(--color-text-muted);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 24px;
+  font-size: 0.82rem;
+  color: var(--color-text-muted);
+}
+.legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.legend svg {
+  width: 22px;
+  height: 22px;
+}
+.roadLine,
+.gpsLine {
+  display: block;
+  height: 3px;
+  width: 26px;
+  background: #ef7200;
+}
+.gpsLine {
+  background: #1676d2;
+}
+.detail {
+  display: grid;
+  gap: 16px;
+  margin: 28px 0;
+  padding: 24px 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+.detail p {
+  margin: 0;
+}
+@media (max-width: 1000px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .map {
+    height: 480px;
+  }
+  .inspector {
+    max-height: 360px;
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+  }
+}
+@media (max-width: 600px) {
+  .map,
+  .detail .map {
+    height: 380px;
+  }
+  .toolbar label {
+    flex-wrap: wrap;
+  }
+  .header h1 {
+    font-size: 1.5rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marker {
+    transition: none;
+  }
+}
