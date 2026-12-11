@@ -1,7 +1,19 @@
 import { baseApi } from "../api/baseApi";
 import type { CaseRow, Offering, ServiceCase } from "./types";
+import type { DocumentPackCatalogue, DocumentPackConfig } from './documentPacks';
 export const proServicesApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
+    documentPacks: builder.query<DocumentPackCatalogue, void>({
+      query: () => '/pro-services/admin/document-packs',
+      providesTags: ['ProServices'],
+    }),
+    configureDocumentPacks: builder.mutation<DocumentPackCatalogue, { expectedVersion: number; config: DocumentPackConfig }>({
+      query: body => ({ url: '/pro-services/admin/document-packs', method: 'PUT', body, timeout: 15000 }),
+      invalidatesTags: ['ProServices'],
+    }),
+    previewDocumentPacks: builder.mutation<DocumentPackCatalogue, { expectedVersion: number; config: DocumentPackConfig }>({
+      query: body => ({ url: '/pro-services/admin/document-packs/preview', method: 'POST', body, timeout: 15000 }),
+    }),
     proCatalogue: builder.query<Offering[], void>({
       query: () => "/pro-services/admin/catalogue",
       providesTags: ["ProServices"],
@@ -55,6 +67,9 @@ export const proServicesApi = baseApi.injectEndpoints({
   }),
 });
 export const {
+  useDocumentPacksQuery,
+  useConfigureDocumentPacksMutation,
+  usePreviewDocumentPacksMutation,
   useProCatalogueQuery,
   useProCasesQuery,
   useProCaseQuery,

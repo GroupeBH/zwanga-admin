@@ -1,7 +1,16 @@
 "use client";
 import { useState } from "react";
+import { CircleAlert, CircleCheck, Plus, Trash2 } from "lucide-react";
 import { useProCaseActionMutation } from "@/lib/features/proServices/proServicesApi";
 import {
+  minorInput,
+  monthlyInstallments,
+  parseMinor,
+  scheduleGap,
+  type InstallmentDraft,
+} from "@/lib/features/proServices/quoteSchedule";
+import {
+  amount,
   minor,
   type Offering,
   type ServiceCase,
@@ -9,185 +18,344 @@ import {
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
 import s from "./services.module.css";
 
+type Row = InstallmentDraft & { key: number };
+
 export function QuoteForm({
   item,
   offering,
+  onDone,
+  onCancel,
 }: {
   item: ServiceCase;
   offering?: Offering;
+  onDone: (message: string) => void;
+  onCancel: () => void;
 }) {
   const [send, state] = useProCaseActionMutation();
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
+  const [total, setTotal] = useState(
+    item.quote ? minorInput(item.quote.totalMinor) : "",
+  );
+  const [deposit, setDeposit] = useState(
+    item.quote ? minorInput(item.quote.depositMinor) : "0",
+  );
+  const [currency, setCurrency] = useState<string>(item.quote?.currency ?? "CDF");
+  const [rows, setRows] = useState<Row[]>(() =>
+    (item.quote?.installments ?? []).map((line, key) => ({
+      key,
+      dueDate: line.dueDate.slice(0, 10),
+      amount: minorInput(line.amountMinor),
+    })),
+  );
+  const [nextKey, setNextKey] = useState(rows.length);
+  const [count, setCount] = useState("12");
+  const [firstDate, setFirstDate] = useState("");
+
+  const edit = (key: number, patch: Partial<InstallmentDraft>) => {
+    setError("");
+    setRows((list) => list.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  };
+  const totalMinor = parseMinor(total), depositMinor = parseMinor(deposit);
+  const toSchedule =
+    totalMinor === null || depositMinor === null ? null : totalMinor - depositMinor;
+  const gap = scheduleGap(total, deposit, rows);
+  const custody = offering?.terms?.custodyCodes ?? [];
+
   return (
-    <details>
-      <summary>Préparer ou remplacer le devis</summary>
-      <form
-        className={s.form}
-        onSubmit={async (event) => {
-          event.preventDefault();
-          setError("");
-          setSuccess("");
-          const data = new FormData(event.currentTarget);
-          try {
-            const installments = String(data.get("installments") || "")
-              .split("\n")
-              .filter((line) => line.trim())
-              .map((line) => {
-                const [dueDate, value] = line.split(";");
-                return {
-                  dueDate: new Date(
-                    `${dueDate.trim()}T12:00:00Z`,
-                  ).toISOString(),
-                  amountMinor: minor(value ?? ""),
-                };
-              });
-            const retainedDocuments = data
-              .getAll("retained")
-              .map((code) => ({
-                code: String(code),
-                label:
-                  offering?.documentOptions.find((doc) => doc.code === code)
-                    ?.label ?? String(code),
-              }));
-            await send({
-              id: item.id,
-              action: "quote",
-              body: {
-                currency: data.get("currency"),
-                totalMinor: minor(String(data.get("total"))),
-                depositMinor: minor(String(data.get("deposit"))),
-                providerName: data.get("provider"),
-                description: data.get("description"),
-                validUntil: new Date(
-                  String(data.get("validUntil")),
-                ).toISOString(),
-                installments,
-                retainedDocuments,
-              },
-            }).unwrap();
-            setSuccess(
-              "Devis proposé au titulaire. Son acceptation reste indispensable.",
-            );
-          } catch (reason) {
-            setError(
-              reason instanceof Error
-                ? reason.message
-                : getApiErrorMessage(
-                    reason,
-                    "Impossible de proposer le devis.",
-                  ),
-            );
-          }
-        }}
-      >
-        <p className={s.muted}>
-          Le total doit comprendre tous les coûts convenus. L’échéancier doit
-          couvrir exactement le total moins l’apport. Aucun intérêt automatique
-          ni frais caché.
+    <form
+      className={s.form}
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setError("");
+        const data = new FormData(event.currentTarget);
+        try {
+          const validUntil = new Date(String(data.get("validUntil")));
+          const installments = rows.map((row, index) => {
+            if (!row.dueDate) throw new Error(`Échéance ${index + 1} : indiquez la date.`);
+            const dueDate = new Date(`${row.dueDate}T12:00:00Z`);
+            if (!(dueDate > validUntil))
+              throw new Error(`Échéance ${index + 1} : la date doit être postérieure à la date limite d’acceptation.`);
+            return { dueDate: dueDate.toISOString(), amountMinor: minor(row.amount) };
+          });
+          const totalValue = minor(total), depositValue = minor(deposit);
+          const planned = installments.reduce((sum, line) => sum + line.amountMinor, 0);
+          if (totalValue - depositValue !== planned)
+            throw new Error("L’échéancier doit couvrir exactement le total moins l’apport.");
+          const retainedDocuments = data.getAll("retained").map((code) => ({
+            code: String(code),
+            label:
+              offering?.documentOptions.find((doc) => doc.code === code)?.label ??
+              String(code),
+          }));
+          await send({
+            id: item.id,
+            action: "quote",
+            body: {
+              currency: data.get("currency"),
+              totalMinor: totalValue,
+              depositMinor: depositValue,
+              providerName: data.get("provider"),
+              description: data.get("description"),
+              validUntil: validUntil.toISOString(),
+              installments,
+              retainedDocuments,
+            },
+          }).unwrap();
+          onDone("Devis proposé au titulaire. Son acceptation reste indispensable.");
+        } catch (reason) {
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : getApiErrorMessage(reason, "Impossible de proposer le devis."),
+          );
+        }
+      }}
+    >
+      <p className={s.muted}>
+        Le total doit comprendre tous les coûts convenus. Aucun intérêt
+        automatique ni frais caché.
+        {item.quote &&
+          ` Ce devis remplacera la version ${item.quote.version} : le titulaire devra accepter la nouvelle.`}
+      </p>
+      {!offering?.terms && (
+        <p className={`${s.notice} ${s.noticeWarning}`}>
+          <strong>Contrat non configuré.</strong> Le devis peut être préparé,
+          mais ni accepté ni financé.
         </p>
-        {!offering?.terms && (
-          <p className={s.notice}>
-            Contrat non configuré : le devis peut être préparé, mais ni accepté
-            ni financé.
-          </p>
-        )}
-        <div className={s.columns}>
-          <label>
-            Total
-            <input
-              name="total"
-              inputMode="decimal"
-              required
-              defaultValue={
-                item.quote ? String(item.quote.totalMinor / 100) : ""
-              }
-            />
-          </label>
-          <label>
-            Apport
-            <input
-              name="deposit"
-              inputMode="decimal"
-              required
-              defaultValue={
-                item.quote ? String(item.quote.depositMinor / 100) : "0"
-              }
-            />
-          </label>
-        </div>
+      )}
+      <div className={s.columns3}>
+        <label>
+          Total
+          <input
+            name="total"
+            inputMode="decimal"
+            required
+            placeholder="0,00"
+            value={total}
+            onChange={(event) => {
+              setError("");
+              setTotal(event.target.value);
+            }}
+          />
+        </label>
+        <label>
+          Apport
+          <input
+            name="deposit"
+            inputMode="decimal"
+            required
+            value={deposit}
+            onChange={(event) => {
+              setError("");
+              setDeposit(event.target.value);
+            }}
+          />
+        </label>
         <label>
           Devise
-          <select name="currency" defaultValue={item.quote?.currency ?? "CDF"}>
+          <select
+            name="currency"
+            value={currency}
+            onChange={(event) => setCurrency(event.target.value)}
+          >
             <option>CDF</option>
             <option>USD</option>
           </select>
         </label>
-        <label>
-          Prestataire payé
-          <input
-            name="provider"
-            minLength={3}
-            maxLength={200}
-            required
-            defaultValue={item.quote?.providerName}
-          />
-        </label>
-        <label>
-          Détail des prestations et coûts
-          <textarea
-            name="description"
-            minLength={10}
-            maxLength={3000}
-            required
-            defaultValue={item.quote?.description}
-          />
-        </label>
-        <label>
-          Date limite d’acceptation
-          <input name="validUntil" type="datetime-local" required />
-        </label>
-        <label>
-          Échéances : une ligne « AAAA-MM-JJ ; montant »
-          <textarea
-            name="installments"
-            placeholder="2027-01-15 ; 25000"
-            defaultValue={item.quote?.installments
-              .map(
-                (line) =>
-                  `${line.dueDate.slice(0, 10)} ; ${line.amountMinor / 100}`,
-              )
-              .join("\n")}
-          />
-        </label>
-        <p className={s.muted}>
-          Chaque échéance doit être postérieure à la validité du devis. Seuls
-          les originaux autorisés par le contrat sont sélectionnables.
-        </p>
-        {offering?.terms?.custodyCodes.map((code) => (
-          <label key={code} className={s.check}>
-            <input
-              type="checkbox"
-              name="retained"
-              value={code}
-              defaultChecked={item.quote?.retainedDocuments.some(
-                (doc) => doc.code === code,
-              )}
-            />
-            {offering.documentOptions.find((doc) => doc.code === code)?.label ??
-              code}
-          </label>
-        ))}
-        {error && (
-          <p role="alert" className={s.error}>
-            {error}
+      </div>
+      <label>
+        Prestataire payé
+        <input
+          name="provider"
+          minLength={3}
+          maxLength={200}
+          required
+          defaultValue={item.quote?.providerName}
+        />
+      </label>
+      <label>
+        Détail des prestations et coûts
+        <textarea
+          name="description"
+          minLength={10}
+          maxLength={3000}
+          required
+          defaultValue={item.quote?.description}
+        />
+      </label>
+      <label>
+        Date limite d’acceptation
+        <input name="validUntil" type="datetime-local" required />
+        <span className={s.hint}>
+          Passé cette date, le titulaire ne peut plus accepter le devis.
+        </span>
+      </label>
+
+      <fieldset>
+        <legend>Échéancier du reste à payer</legend>
+        <div className={s.form}>
+          <p className={s.hint}>
+            Les échéances couvrent exactement le total moins l’apport. Chacune
+            doit être postérieure à la date limite d’acceptation.
           </p>
-        )}
-        {success && <p role="status">{success}</p>}
+          {!!rows.length && (
+            <div className={s.installments}>
+              {rows.map((row, index) => (
+                <div key={row.key} className={s.installmentRow}>
+                  <span>{index + 1}</span>
+                  <input
+                    type="date"
+                    required
+                    aria-label={`Date de l’échéance ${index + 1}`}
+                    value={row.dueDate}
+                    onChange={(event) => edit(row.key, { dueDate: event.target.value })}
+                  />
+                  <input
+                    inputMode="decimal"
+                    required
+                    placeholder={`Montant en ${currency}`}
+                    aria-label={`Montant de l’échéance ${index + 1} en ${currency}`}
+                    value={row.amount}
+                    onChange={(event) => edit(row.key, { amount: event.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className={s.iconButton}
+                    aria-label={`Supprimer l’échéance ${index + 1}`}
+                    onClick={() => {
+                      setError("");
+                      setRows((list) => list.filter((line) => line.key !== row.key));
+                    }}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className={s.actions}>
+            <button
+              type="button"
+              className={`${s.button} ${s.secondary} ${s.small}`}
+              onClick={() => {
+                setError("");
+                setRows((list) => [
+                  ...list,
+                  {
+                    key: nextKey,
+                    dueDate: "",
+                    amount: gap !== null && gap > 0 ? minorInput(gap) : "",
+                  },
+                ]);
+                setNextKey((key) => key + 1);
+              }}
+            >
+              <Plus size={15} aria-hidden="true" />
+              Ajouter une échéance
+            </button>
+          </div>
+          <div className={s.generator}>
+            <label>
+              Mensualités
+              <input
+                type="number"
+                min={1}
+                max={36}
+                value={count}
+                onChange={(event) => setCount(event.target.value)}
+              />
+            </label>
+            <label>
+              Première échéance
+              <input
+                type="date"
+                value={firstDate}
+                onChange={(event) => setFirstDate(event.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className={`${s.button} ${s.secondary}`}
+              onClick={() => {
+                try {
+                  if (toSchedule === null) throw new Error("Renseignez d’abord le total et l’apport.");
+                  const generated = monthlyInstallments(toSchedule, Number(count), firstDate);
+                  setRows(generated.map((line, index) => ({ ...line, key: nextKey + index })));
+                  setNextKey((key) => key + generated.length);
+                  setError("");
+                } catch (reason) {
+                  setError((reason as Error).message);
+                }
+              }}
+            >
+              {rows.length ? "Recalculer l’échéancier" : "Répartir en mensualités"}
+            </button>
+          </div>
+          {gap === null ? (
+            <p className={s.balance}>
+              Renseignez le total, l’apport et chaque montant pour vérifier
+              l’échéancier.
+            </p>
+          ) : gap === 0 ? (
+            <p className={`${s.balance} ${s.balanceOk}`} role="status">
+              <CircleCheck size={16} aria-hidden="true" />
+              {toSchedule === 0
+                ? "Rien à échelonner : l’apport couvre le total."
+                : `L’échéancier couvre exactement les ${amount(toSchedule ?? 0, currency)} restants.`}
+            </p>
+          ) : (
+            <p className={`${s.balance} ${s.balanceBad}`} role="status">
+              <CircleAlert size={16} aria-hidden="true" />
+              {gap > 0
+                ? `Il reste ${amount(gap, currency)} à répartir.`
+                : `L’échéancier dépasse le reste à payer de ${amount(-gap, currency)}.`}
+            </p>
+          )}
+        </div>
+      </fieldset>
+
+      {!!custody.length && (
+        <fieldset>
+          <legend>Originaux conservés en garantie</legend>
+          <div className={s.form}>
+            <p className={s.hint}>
+              Seuls les originaux autorisés par le contrat sont sélectionnables.
+            </p>
+            {custody.map((code) => (
+              <label key={code} className={s.check}>
+                <input
+                  type="checkbox"
+                  name="retained"
+                  value={code}
+                  defaultChecked={item.quote?.retainedDocuments.some(
+                    (doc) => doc.code === code,
+                  )}
+                />
+                {offering?.documentOptions.find((doc) => doc.code === code)
+                  ?.label ?? code}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {error && (
+        <p role="alert" className={s.error}>
+          {error}
+        </p>
+      )}
+      <div className={s.actions}>
         <button className={s.button} disabled={state.isLoading}>
-          {state.isLoading ? "Enregistrement…" : "Proposer le devis"}
+          {state.isLoading ? "Enregistrement…" : "Proposer le devis au titulaire"}
         </button>
-      </form>
-    </details>
+        <button
+          type="button"
+          className={`${s.button} ${s.secondary}`}
+          disabled={state.isLoading}
+          onClick={onCancel}
+        >
+          Annuler
+        </button>
+      </div>
+    </form>
   );
 }

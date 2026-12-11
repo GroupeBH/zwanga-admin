@@ -107,6 +107,7 @@ export const navGroups: readonly NavGroup[] = [
       { label: "Véhicules à crédit", href: "/zwanga-services/vehicules", icon: CarFront, keywords: "voiture moto tricycle financement véhicule" },
       { label: "Gestion du crédit", href: "/zwanga-services/credits", icon: HandCoins, keywords: "échéancier échéances impayés retard recouvrement débiteurs relance rééchelonnement remboursement zwanga pro" },
       { label: "Démarches et documents", href: "/pro-services", icon: Briefcase, keywords: "devis démarches documents dossiers zwanga services" },
+      { label: "Documents et tarifs", href: "/pro-services/tariffs", icon: Tags, keywords: "prix individuels documents permis assurance coûts estimation catalogue" },
       { label: "Catalogue et tarifs", href: "/zwanga-pro/catalogue", icon: Tags, keywords: "produits prix stock offres catalogue" },
     ],
   },
@@ -198,6 +199,7 @@ export const isNavItemActive = (
   const [rawPath, rawQuery = ""] = item.href.split("#")[0].split("?");
   if (!pathname) return false;
   if (rawPath === "/dashboard") return pathname === "/dashboard";
+  if (rawPath === "/pro-services" && (pathname === '/pro-services/tariffs' || pathname.startsWith('/pro-services/tariffs/'))) return false;
   const samePath = pathname === rawPath || pathname.startsWith(`${rawPath}/`);
   if (!samePath) return false;
   if (rawPath === "/users") {

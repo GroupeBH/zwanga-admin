@@ -1,3 +1,4 @@
+import type { DocumentPackEstimate } from './documentPacks';
 export interface Offering {
   code: string;
   name: string;
@@ -41,6 +42,8 @@ export interface ServiceCase extends CaseRow {
   canAccept: boolean;
   quote: Quote | null;
   application: {
+    documentVehicleType?: 'moto' | 'private-car' | 'taxi' | 'minibus';
+    documentPackEstimate?: DocumentPackEstimate;
     fullName: string;
     phone: string;
     vehicleDescription: string;
@@ -96,6 +99,9 @@ export const labels: Record<string, string> = {
   returned: "Restitué",
   application_updated: "Demande modifiée par le titulaire",
 };
+export const documentVehicleLabels = {
+  moto: 'Moto', 'private-car': 'Voiture privée', taxi: 'Taxi', minibus: 'Minibus',
+} as const;
 export const amount = (minor: number, currency = "CDF") =>
   `${(minor / 100).toLocaleString("fr-FR", { maximumFractionDigits: 2 })} ${currency}`;
 export function minor(value: string): number {

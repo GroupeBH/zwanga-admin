@@ -80,7 +80,7 @@ test('Zwanga Services is a menu heading with one entry per service, and old page
   const nav = load('app/components/admin/navigation.ts', { 'lucide-react': {} });
   const group = nav.navGroups.find(g => g.label === 'Zwanga Services');
   assert.deepEqual(group.items.map(i => i.href), [
-    '/zwanga-services/equipements', '/zwanga-services/vehicules', '/zwanga-services/credits', '/pro-services', '/zwanga-pro/catalogue',
+    '/zwanga-services/equipements', '/zwanga-services/vehicules', '/zwanga-services/credits', '/pro-services', '/pro-services/tariffs', '/zwanga-pro/catalogue',
   ]);
   const hrefs = nav.navGroups.flatMap(g => g.items.map(i => i.href));
   assert.equal(hrefs.includes('/asset-credits'), false);
