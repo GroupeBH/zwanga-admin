@@ -22,6 +22,8 @@ export const RECIPIENT_STATUS: Record<SmsRecipient["status"], { label: string; t
 
 /** Raisons d'échec renvoyées par le serveur, en langage courant. */
 const FAILURE_LABEL: Record<string, string> = {
+  SMS_MANAGER_BUDGET: "Plafond quotidien des responsables marketing atteint",
+  SMS_AUDIENCE_CHANGED: "L’audience a changé. Dupliquez la campagne pour vérifier les nouveaux effectifs.",
   PROVIDER_REJECTED: "Refusé par Mobishastra",
   PROVIDER_UNAVAILABLE: "Mobishastra injoignable",
   PROVIDER_NOT_CONFIRMED: "Envoi non confirmé par Mobishastra",
@@ -90,6 +92,7 @@ export function describeAudience(audience: SmsAudience) {
   const parts: string[] = [];
   const roles = audience.roles;
   parts.push(roles.length === 1 ? (roles[0] === "driver" ? "Conducteurs" : "Passagers") : "Passagers et conducteurs");
+  if (audience.controlPercent) parts.push(`groupe témoin de ${audience.controlPercent} %`);
   if (audience.phoneVerifiedOnly) parts.push("téléphone vérifié");
   if (audience.activeWithinDays) parts.push(`connectés depuis moins de ${audience.activeWithinDays} jours`);
   if (audience.inactiveForDays) parts.push(`sans connexion depuis ${audience.inactiveForDays} jours`);

@@ -215,6 +215,26 @@ const storeMocks = (overrides = {}) => ({
   '@/app/components/ui/Skeleton': skeleton,
 });
 
+test('history shows the real executor and source issues even with API scheduling enabled', () => {
+  const job = { id: 'sample', platform: 'apple', task: 'vitals', attempts: 1, processed: 12,
+    createdAt: '2026-12-18T16:36:58Z', state: 'failed', errorCode: 'STORE_PARTIAL_IMPORT',
+    execution: { executor: 'bullmq', issues: [{ source: 'apple.crash_analytics.capability', code: 'REPORTS_NOT_YET_AVAILABLE' }] } };
+  const { StoreSyncs } = load('app/(admin)/stores/StoreSyncs.tsx', storeMocks({
+    useGetStoreJobsQuery: () => ({ currentData: { items: [job, { ...job, id: 'legacy', execution: undefined }], total: 2 } }),
+    useRetryStoreSyncMutation: mutation,
+    useRequestAppleAnalyticsMutation: mutation,
+  }));
+  const html = renderToStaticMarkup(React.createElement(StoreSyncs, {
+    permissions: ['store.sync.execute'], status: { platforms: [], executor: 'api_cron', scheduled: false },
+    platform: 'apple', period: { from: '2026-12-01', to: '2026-12-18', valid: true }, page: 1,
+  }));
+  assert.match(html, /planificateur API est actif/);
+  assert.match(html, /Import incomplet/);
+  assert.match(html, /apple.crash_analytics.capability/);
+  assert.match(html, /REPORTS_NOT_YET_AVAILABLE/);
+  assert.equal((html.match(/Worker BullMQ/g) ?? []).length, 1);
+});
+
 test('versions are listed as readable cards with a collapsed technical detail', () => {
   const items = [
     { id: 'r1', platform: 'google', kind: 'release', externalId: 'production', syncedAt: '2026-11-24T08:00:00Z', isCurrent: true, content: { track: 'production', releases: [{ name: '1.5.0', status: 'completed', versionCodes: ['42'] }] } },

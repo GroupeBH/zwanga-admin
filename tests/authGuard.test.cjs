@@ -10,12 +10,17 @@ function fixture({ profile, error, cookie = true, pathname = '/dashboard' } = {}
   const auth = { isAuthenticated: true, isLoading: false };
   const calls = { cleared: 0, routes: [], authenticated: [] };
   let effect;
+  const policies={};
+  const policyCode=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../lib/features/auth/adminRoles.ts'),'utf8'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+  }).outputText;
+  new Function("exports",policyCode)(policies);
   const mocks = {
     react: { ...React, useEffect: fn => { effect = fn; } },
     'react/jsx-runtime': require('react/jsx-runtime'),
     'next/navigation': { usePathname: () => pathname, useRouter: () => ({ push: route => calls.routes.push(route) }) },
     '@/lib/features/auth/authSlice': { setAuthenticated: value => ({type:'authenticated',value}), setLoading: value => ({type:'loading',value}) },
-    '@/lib/features/auth/adminRoles': { isBackOfficeRole: role => ['admin','super_admin','marketer'].includes(role), isMarketerRole: role => role==='marketer' },
+    '@/lib/features/auth/adminRoles': policies,
     '@/lib/features/profile/profileApi': { useGetCurrentUserProfileQuery: () => ({ data: profile, error, isFetching: false, isUninitialized: false, refetch() {} }) },
     '@/lib/hooks': { useAppSelector: fn => fn({auth}), useAppDispatch: () => action => {
       if(action.type==='authenticated'){auth.isAuthenticated=action.value;auth.isLoading=false;calls.authenticated.push(action.value);}
@@ -51,6 +56,27 @@ for(const status of [401,403]) test(`profile denial ${status} clears the session
 test('malformed profile cannot throw or authorize the workspace',()=>{
   const f=fixture({profile:{}});assert.doesNotMatch(f.render(),/PRIVATE_WORKSPACE/);f.commit();
   assert.ok(!f.calls.authenticated.includes(true));
+});
+for (const pathname of ['/dashboard','/users','/payments','/app-updates','/users/123','/promotions','/demandes-agents','/espaces-partenaires']) {
+  test('manager cannot mount '+pathname+' even during redirection',()=>{
+    const f=fixture({profile:{user:{role:'marketing_manager'}},pathname});
+    assert.doesNotMatch(f.render(),/PRIVATE_WORKSPACE/); f.commit();
+    assert.deepEqual(f.calls.routes,['/marketing']);assert.equal(f.calls.cleared,0);
+  });
+}
+for(const pathname of ['/marketing','/marketing/trajets','/marketing/rapports','/sms-marketing','/terrain-agents','/stores','/mobile-operations','/settings','/profile']) {
+  test('manager may enter '+pathname,()=>{
+    const f=fixture({profile:{user:{role:'marketing_manager'}},pathname});
+    f.render();f.commit();assert.match(f.render(),/PRIVATE_WORKSPACE/);assert.deepEqual(f.calls.routes,[]);
+  });
+}
+test('a forced password change takes priority over the marketing dashboard',()=>{
+  const f=fixture({profile:{user:{role:'marketing_manager',passwordChangeRequired:true}},pathname:'/marketing'});
+  assert.doesNotMatch(f.render(),/PRIVATE_WORKSPACE/);f.commit();assert.deepEqual(f.calls.routes,['/settings']);
+});
+for(const role of ['admin','marketer']) test(role+' cannot open manager workspace',()=>{
+  const f=fixture({profile:{user:{role}},pathname:'/marketing'});assert.doesNotMatch(f.render(),/PRIVATE_WORKSPACE/);f.commit();
+  assert.deepEqual(f.calls.routes,['/dashboard']);
 });
 test('verified administrator retains workspace access',()=>{
   const f=fixture({profile:{user:{role:'admin'}}});f.render();f.commit();

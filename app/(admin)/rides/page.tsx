@@ -33,6 +33,7 @@ import { SkeletonList } from "@/app/components/ui/Skeleton";
 /* Statut enregistre par le conducteur; il peut differer de la lecture admin
    (ex. « à venir » cote base mais expire car le depart est passe). */
 const backendStatusLabelMap: Record<TripStatus, string> = {
+  expired: "Statut enregistré : expiré",
   upcoming: "Statut enregistré : à venir",
   ongoing: "Statut enregistré : en cours",
   completed: "Statut enregistré : terminé",
@@ -94,12 +95,26 @@ export function RidesPage() {
   const toDateInput = (dateString: string) => {
     const date = new Date(dateString);
     if (Number.isNaN(date.getTime())) return "";
-    return date.toISOString().slice(0, 16);
+    // datetime-local expects the wall time of the operator's browser.
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+    return local.toISOString().slice(0, 16);
   };
 
-  const openEditModal = (trip: Trip) => {
-    setSelectedTrip(trip);
-    setTripForm({
+  const droppedOff = (b: NonNullable<Trip["bookings"]>[number]) =>
+    b.status === "completed" || b.droppedOff || b.droppedOffAt || b.droppedOffConfirmedAt || b.droppedOffConfirmedByPassenger;
+  const hasPassenger = (trip: Trip) => trip.bookings?.some((b) =>
+    (b.pickedUp || b.pickedUpAt || b.pickedUpConfirmedAt || b.pickedUpConfirmedByPassenger) && !droppedOff(b));
+  const editable = (trip: Trip) =>
+    !hasPassenger(trip) &&
+    (trip.status === "upcoming" || trip.status === "ongoing") && getTripLifecycleStatus(trip) !== "expired";
+  const canDeactivate = (trip: Trip) => editable(trip) && !trip.tripRequestId;
+  const canWithdraw = (trip: Trip) =>
+    canDeactivate(trip) && trip.status === "upcoming" && !trip.startedAt &&
+    !trip.bookings?.some((booking) => !["cancelled", "rejected", "expired"].includes(booking.status) ||
+      Boolean(booking.paymentReference || booking.paymentTransactionId || booking.paidAt) ||
+      (booking.paymentStatus && !["not_required", "failed", "cancelled"].includes(booking.paymentStatus)));
+
+  const initialForm = (trip: Trip): UpdateTripPayload => ({
       departureLocation: trip.departureLocation,
       arrivalLocation: trip.arrivalLocation,
       departureDate: toDateInput(trip.departureDate),
@@ -108,7 +123,20 @@ export function RidesPage() {
       isFree: Boolean(trip.isFree),
       description: trip.description ?? "",
       status: trip.status,
-    });
+  });
+  const statusAllowed = (trip: Trip, status: TripStatus) => {
+    if (trip.status === status) return true;
+    if (status === "cancelled") return canDeactivate(trip);
+    if (status === "completed") return trip.status === "ongoing" &&
+      !trip.bookings?.some((b) => b.status === "accepted" && !droppedOff(b));
+    if (status === "upcoming") return trip.status === "ongoing" &&
+      !trip.bookings?.some((b) => b.status === "boarding_uncertain");
+    return trip.status === "upcoming" && status === "ongoing";
+  };
+  const openEditModal = (trip: Trip) => {
+    if (!editable(trip)) return;
+    setSelectedTrip(trip);
+    setTripForm(initialForm(trip));
   };
 
   const closeEditModal = () => {
@@ -118,19 +146,46 @@ export function RidesPage() {
 
   const handleSubmitTrip = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selectedTrip) return;
+    if (!selectedTrip || isUpdating) return;
+    const latest = trips.find((trip) => trip.id === selectedTrip.id);
+    if (!latest || !editable(latest) || latest.updatedAt !== selectedTrip.updatedAt) {
+      notify("Ce trajet a changé. Rouvrez sa fiche avant de modifier le trajet.", "error");
+      return;
+    }
+    const statusChanged = tripForm.status !== selectedTrip.status;
+    if (statusChanged) {
+      if (!tripForm.status || !statusAllowed(latest, tripForm.status)) {
+        notify("Ce changement de statut est indisponible. Actualisez le trajet.", "error");
+        return;
+      }
+      // The server executes a state transition separately from edits to the trip.
+      const initial = initialForm(selectedTrip);
+      const fields = Object.keys(initial) as (keyof UpdateTripPayload)[];
+      if (fields.some((field) => field !== "status" && initial[field] !== tripForm[field])) {
+        notify("Enregistrez les détails et le statut en deux fois. Rétablissez d’abord le statut initial.", "error");
+        return;
+      }
+    }
+    const dateChanged = tripForm.departureDate !== toDateInput(selectedTrip.departureDate);
+    if (dateChanged && (!tripForm.departureDate || !Number.isFinite(Date.parse(tripForm.departureDate)) ||
+        toDateInput(tripForm.departureDate) !== tripForm.departureDate)) {
+      notify("Vérifiez la date et l’heure locales du départ.", "error");
+      return;
+    }
 
     try {
       await updateTrip({
         tripId: selectedTrip.id,
-        payload: {
+        payload: statusChanged ? { status: tripForm.status } : {
           ...tripForm,
-          departureDate: tripForm.departureDate
+          status: undefined,
+          departureDate: dateChanged && tripForm.departureDate
             ? new Date(tripForm.departureDate).toISOString()
             : undefined,
           totalSeats:
             tripForm.totalSeats === undefined ? undefined : Number(tripForm.totalSeats),
-          pricePerSeat: tripForm.isFree ? 0 : Number(tripForm.pricePerSeat ?? 0),
+          pricePerSeat: selectedTrip.tripRequestId ? undefined : tripForm.isFree ? 0 : Number(tripForm.pricePerSeat ?? 0),
+          isFree: selectedTrip.tripRequestId ? undefined : tripForm.isFree,
         },
       }).unwrap();
       closeEditModal();
@@ -143,6 +198,7 @@ export function RidesPage() {
   };
 
   const handleDeactivateTrip = async (trip: Trip) => {
+    if (!canDeactivate(trip)) return;
     const confirmed = await confirmAction({
       title: "Désactiver ce trajet ?",
       message: `${trip.departureLocation} → ${trip.arrivalLocation}\nLe trajet passera au statut annulé et ne sera plus proposé aux passagers.`,
@@ -160,19 +216,20 @@ export function RidesPage() {
   };
 
   const handleDeleteTrip = async (trip: Trip) => {
+    if (!canWithdraw(trip)) return;
     const confirmed = await confirmAction({
-      title: "Supprimer définitivement ce trajet ?",
-      message: `${trip.departureLocation} → ${trip.arrivalLocation}\nCette action est irréversible. Pour simplement retirer le trajet de l’application, préférez « Désactiver ».`,
-      confirmLabel: "Supprimer",
+      title: "Retirer cette publication ?",
+      message: `${trip.departureLocation} → ${trip.arrivalLocation}\nLe trajet ne sera plus proposé. Son historique sera conservé.`,
+      confirmLabel: "Retirer",
       tone: "danger",
     });
     if (!confirmed) return;
     try {
       await deleteTrip(trip.id).unwrap();
-      notify("Trajet supprimé.", "success");
+      notify("Publication retirée.", "success");
     } catch (deleteError) {
       console.error("Failed to delete trip:", deleteError);
-      notify(getApiErrorMessage(deleteError, "Impossible de supprimer ce trajet."), "error");
+      notify(getApiErrorMessage(deleteError, "Impossible de retirer cette publication."), "error");
     }
   };
 
@@ -358,15 +415,15 @@ export function RidesPage() {
                           >
                             Voir le détail
                           </a>
-                          <button
+                          {editable(trip) && <button
                             type="button"
                             className={shared.primaryButton}
                             onClick={() => openEditModal(trip)}
                             style={{ fontSize: "0.85rem", padding: "6px 12px" }}
                           >
                             Modifier
-                          </button>
-                          {trip.status !== "cancelled" ? (
+                          </button>}
+                          {canDeactivate(trip) ? (
                             <button
                               type="button"
                               className={shared.primaryButton}
@@ -382,7 +439,7 @@ export function RidesPage() {
                               Désactiver
                             </button>
                           ) : null}
-                          <button
+                          {canWithdraw(trip) && <button
                             type="button"
                             className={shared.primaryButton}
                             onClick={() => handleDeleteTrip(trip)}
@@ -394,8 +451,8 @@ export function RidesPage() {
                               color: "var(--color-danger)",
                             }}
                           >
-                            Supprimer
-                          </button>
+                            Retirer
+                          </button>}
                         </div>
                       </td>
                     </tr>
@@ -469,7 +526,7 @@ export function RidesPage() {
                 />
               </label>
               <label>
-                Date de départ
+                Départ (heure locale de cet appareil)
                 <input
                   type="datetime-local"
                   value={tripForm.departureDate ?? ""}
@@ -501,7 +558,7 @@ export function RidesPage() {
                   type="number"
                   min={0}
                   value={tripForm.pricePerSeat ?? 0}
-                  disabled={Boolean(tripForm.isFree)}
+                  disabled={Boolean(selectedTrip.tripRequestId || tripForm.isFree)}
                   onChange={(event) =>
                     setTripForm((prev) => ({
                       ...prev,
@@ -521,7 +578,7 @@ export function RidesPage() {
                     }))
                   }
                 >
-                  {tripStatusOptions.map(([value, label]) => (
+                  {tripStatusOptions.filter(([value]) => statusAllowed(selectedTrip, value)).map(([value, label]) => (
                     <option key={value} value={value}>
                       {label}
                     </option>
@@ -532,7 +589,7 @@ export function RidesPage() {
             <label className={shared.checkboxRow}>
               <input
                 type="checkbox"
-                checked={Boolean(tripForm.isFree)}
+                checked={Boolean(tripForm.isFree)} disabled={Boolean(selectedTrip.tripRequestId)}
                 onChange={(event) =>
                   setTripForm((prev) => ({
                     ...prev,

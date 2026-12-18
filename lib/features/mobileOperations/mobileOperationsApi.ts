@@ -60,6 +60,7 @@ export interface MobilePolicy extends Omit<PolicyInput, "expiresAt"> {
   active: boolean;
   updatedAt: string;
 }
+import type { Target } from "../marketing/marketing";
 export interface CampaignInput {
   id: string;
   title: string;
@@ -72,7 +73,7 @@ export interface CampaignInput {
     | "maintenance"
     | "operational"
     | "marketing";
-  audience: {
+  audience: Target & {
     platform?: MobilePlatform;
     environment: MobileEnvironment;
     population: "all" | "anonymous" | "linked" | "driver" | "passenger";

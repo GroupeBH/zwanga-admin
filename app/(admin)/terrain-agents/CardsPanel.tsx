@@ -12,15 +12,36 @@ import cardStyles from './field-management.module.css';
 
 const jobTitle = (role: string) => role === 'DRIVER' ? 'Chauffeur' : role === 'FIELD_SUPERVISOR' ? 'Superviseur terrain' : 'Agent de terrain';
 
-export function CardEditorDialog({ organizationId, agentId, name, onClose }: { organizationId: string; agentId: string; name: string; onClose: () => void }) {
+export function CardEditorDialog({ organizationId, agentId, name, onClose, readOnly = false }: { organizationId: string; agentId: string; name: string; onClose: () => void; readOnly?: boolean }) {
   const { currentData, error, isFetching, refetch } = useGetAgentCardQuery({ organizationId, agentId }, { refetchOnMountOrArgChange: true });
   const [busy, setBusy] = useState(false);
   const [save, { isLoading }] = useSaveAgentCardMutation();
-  return <Dialog title={`${jobTitle(currentData?.role ?? 'FIELD_AGENT')} · ${name}`} description="Préparez les informations officielles de la carte. L’agent peut les consulter et demander une correction." busy={busy} onClose={onClose}>
+  return <Dialog title={`${jobTitle(currentData?.role ?? 'FIELD_AGENT')} · ${name}`} description={readOnly ? 'Carte telle que l’agent la présente. Sa préparation et son activation sont faites par un administrateur.' : 'Préparez les informations officielles de la carte. L’agent peut les consulter et demander une correction.'} busy={busy} onClose={onClose}>
     {!currentData && isFetching && <p>Chargement…</p>}
     {error && <p role="alert" className={styles.inlineAlert}>{getApiErrorMessage(error, 'Carte indisponible.')} <button type="button" onClick={() => refetch()}>Réessayer</button></p>}
-    {currentData && !error && <ProfessionalCardEditor key={agentId} agentId={agentId} card={currentData} onBusy={setBusy} onSaved={onClose} isLoading={isLoading} saveCard={body => save({ organizationId, agentId, body }).unwrap()} />}
+    {currentData && !error && readOnly && <CardPreview card={currentData} />}
+    {currentData && !error && !readOnly && <ProfessionalCardEditor key={agentId} agentId={agentId} card={currentData} onBusy={setBusy} onSaved={onClose} isLoading={isLoading} saveCard={body => save({ organizationId, agentId, body }).unwrap()} />}
   </Dialog>;
+}
+
+const cardState = (card: AgentCard) => card.issuanceStatus === 'ACTIVE' ? card.valid ? 'Carte active' : 'Carte suspendue' : card.issuanceStatus === 'REVOKED' ? 'Carte désactivée' : 'Brouillon';
+
+/** Aperçu sans modification, pour le responsable marketing. */
+function CardPreview({ card }: { card: AgentCard }) {
+  return <div className={cardStyles.editor}>
+    <div className={cardStyles.preview} aria-label="Aperçu de la carte">
+      <div className={cardStyles.brand}>Zwanga <span>{jobTitle(card.role)}</span></div>
+      <div className={cardStyles.identity}>{card.photoUrl ? <img src={card.photoUrl} alt="Photo de la carte" /> : <div className={cardStyles.noPhoto}>Sans photo</div>}
+        <strong>{card.firstName || 'Prénom'} {card.lastName || 'Nom / postnom'}</strong><small>{card.organization}</small>
+      </div>
+    </div>
+    <div className={cardStyles.form}>
+      <p><strong>{cardState(card)}</strong></p>
+      {!card.organizationActive && <p className={styles.inlineAlert}>L’équipe n’est pas active : la carte ne peut pas être présentée.</p>}
+      {!card.accountActive && <p className={styles.inlineAlert}>Le compte de l’agent est suspendu ou désactivé.</p>}
+      <p className={shared.mutedText}>Pour une correction, l’agent fait une demande depuis son portail ; un administrateur la traite.</p>
+    </div>
+  </div>;
 }
 
 export function ProfessionalCardEditor({ agentId, card, onBusy, onSaved, isLoading, saveCard }: { agentId: string; card: AgentCard; onBusy: (busy: boolean) => void; onSaved: () => void; isLoading: boolean; saveCard: (body: FormData) => Promise<unknown> }) {
@@ -48,7 +69,7 @@ export function ProfessionalCardEditor({ agentId, card, onBusy, onSaved, isLoadi
       <p className={cardStyles.previewNote}>Aperçu · le QR est disponible {card.role === 'DRIVER' ? 'dans l’application du chauffeur' : 'sur le portail de l’agent'} après activation.</p>
     </div>
     <div className={cardStyles.form}>
-      <p><strong>{card.issuanceStatus === 'ACTIVE' ? card.valid ? 'Carte active' : 'Carte suspendue' : card.issuanceStatus === 'REVOKED' ? 'Carte désactivée' : 'Brouillon'}</strong></p>
+      <p><strong>{cardState(card)}</strong></p>
       <fieldset disabled={isLoading} className={cardStyles.form}>
         <label>Prénom<input value={firstName} maxLength={80} onChange={event => setFirstName(event.target.value)} /></label>
         <label>Nom / postnom<input value={lastName} maxLength={80} onChange={event => setLastName(event.target.value)} /></label>
@@ -71,13 +92,15 @@ export function ProfessionalCardEditor({ agentId, card, onBusy, onSaved, isLoadi
   </div>;
 }
 
-export default function CardsPanel({ organizationId, members }: { organizationId: string; members: FieldAgent[] }) {
+export default function CardsPanel({ organizationId, members, readOnly = false }: { organizationId: string; members: FieldAgent[]; readOnly?: boolean }) {
   const [selected, setSelected] = useState<FieldAgent | null>(null);
   const agents = members.filter(member => ['FIELD_AGENT', 'FIELD_SUPERVISOR'].includes(member.role));
   return <div className={styles.panelBody}>
-    <h3>Cartes professionnelles</h3><p className={shared.mutedText}>Constituez la carte de chaque agent : noms, photo et activation. Les demandes de correction se trouvent dans « Demandes ».</p>
+    <h3>Cartes professionnelles</h3><p className={shared.mutedText}>{readOnly
+      ? 'Consultez la carte de chaque agent et son état. Leur préparation et leur activation sont faites par un administrateur.'
+      : 'Constituez la carte de chaque agent : noms, photo et activation. Les demandes de correction se trouvent dans « Demandes ».'}</p>
     {!agents.length && <p>Aucun agent dans cette équipe.</p>}
-    {agents.map(agent => <div key={agent.userId} className={styles.zoneRow}><strong>{agent.name || 'Sans nom'}</strong><span>{agent.role === 'FIELD_SUPERVISOR' ? 'Superviseur terrain' : 'Agent terrain'}</span><button type="button" className={shared.secondaryButton} onClick={() => setSelected(agent)}>Préparer / consulter la carte</button></div>)}
-    {selected && <CardEditorDialog key={selected.userId} organizationId={organizationId} agentId={selected.userId} name={selected.name} onClose={() => setSelected(null)} />}
+    {agents.map(agent => <div key={agent.userId} className={styles.zoneRow}><strong>{agent.name || 'Sans nom'}</strong><span>{agent.role === 'FIELD_SUPERVISOR' ? 'Superviseur terrain' : 'Agent terrain'}</span><button type="button" className={shared.secondaryButton} onClick={() => setSelected(agent)}>{readOnly ? 'Consulter la carte' : 'Préparer / consulter la carte'}</button></div>)}
+    {selected && <CardEditorDialog key={selected.userId} organizationId={organizationId} agentId={selected.userId} name={selected.name} readOnly={readOnly} onClose={() => setSelected(null)} />}
   </div>;
 }

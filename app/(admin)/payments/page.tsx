@@ -38,6 +38,7 @@ import type { PaymentStatus } from "@/lib/features/admin/types";
 import { SegmentedBar } from "@/app/components/charts/DataCharts";
 import styles from "../finance.module.css";
 import { DriverPayoutReviews } from "./DriverPayoutReviews";
+import { PaymentReviews } from "./PaymentReviews";
 import { PayoutRecoveryDrawer } from "./PayoutRecoveryDrawer";
 import { DirectPayoutDrawer } from "./DirectPayoutDrawer";
 import type { PayoutTarget } from "@/lib/features/finance/payoutRecovery";
@@ -71,7 +72,7 @@ const errorMessage = (error: unknown) => {
 };
 
 export default function PaymentsPage() {
-  const [view, setView] = useUrlState<"transactions" | "driver-payouts">("vue", "transactions");
+  const [view, setView] = useUrlState<"transactions" | "driver-payouts" | "payment-reviews">("vue", "transactions");
   const [directPayoutOpen, setDirectPayoutOpen] = useState(false);
   const [recoveryTarget, setRecoveryTarget] = useState<PayoutTarget | null>(null);
   const [page, setPage] = useUrlState<number>("page", 1);
@@ -236,9 +237,10 @@ export default function PaymentsPage() {
       <nav className={styles.tabs} aria-label="Vues des paiements">
         <button type="button" className={`${styles.tab} ${view === "transactions" ? styles.tabActive : ""}`} onClick={() => setView("transactions")}>Transactions</button>
         <button type="button" className={`${styles.tab} ${view === "driver-payouts" ? styles.tabActive : ""}`} onClick={() => setView("driver-payouts")}>Retraits de gains à examiner</button>
+        {canReconcilePayments ? <button type="button" className={`${styles.tab} ${view === "payment-reviews" ? styles.tabActive : ""}`} onClick={() => setView("payment-reviews")}>Paiements à revoir</button> : null}
       </nav>
 
-      {view === "driver-payouts" ? <DriverPayoutReviews /> : <>
+      {view === "payment-reviews" ? <PaymentReviews /> : view === "driver-payouts" ? <DriverPayoutReviews /> : <>
 
       {exportError ? <div className={styles.error}>{exportError}</div> : null}
 

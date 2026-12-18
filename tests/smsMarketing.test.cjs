@@ -141,7 +141,9 @@ const hooks = new Proxy({}, {
     return undefined;
   },
 });
-const apiMocks = { '@/lib/features/smsMarketing/smsMarketingApi': hooks, '@/app/components/ui/Feedback': { notify() {}, confirmAction: async () => true, promptText: async () => null } };
+const apiMocks = {
+  '@/lib/features/profile/profileApi': { useGetCurrentUserProfileQuery: () => ({data:{user:{role:'admin'}}}) },
+  '@/lib/features/marketing/marketingApi': hooks, '@/lib/features/smsMarketing/smsMarketingApi': hooks, '@/app/components/ui/Feedback': { notify() {}, confirmAction: async () => true, promptText: async () => null } };
 
 test('the composer counts SMS with the opt-out mention and previews the real message', () => {
   const { MessageComposer } = load('app/(admin)/sms-marketing/MessageComposer.tsx', apiMocks);
@@ -323,6 +325,73 @@ test('phone list hydrates asynchronously without erasing partial input or reform
   assert.equal(field().props.value, '+243900000007\n+243900000008');
   audience = { ...audience, phones: [] }; render();
   assert.equal(field().props.value, '', 'an externally emptied list is reflected');
+});
+
+const managerProfile = {
+  useGetCurrentUserProfileQuery: () => ({ data: { user: { role: 'marketing_manager' } } }),
+};
+
+test('manager uses verified accounts only and ignores a stale SMS estimate after a segment change', async t => {
+  const lifecycle = componentHooks();
+  t.after(() => lifecycle.close());
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pending = [];
+  const reports = [];
+  const { AudienceBuilder } = load('app/(admin)/sms-marketing/AudienceBuilder.tsx', {
+    ...apiMocks, react: lifecycle.react,
+    '@/lib/features/profile/profileApi': managerProfile,
+    '@/lib/features/smsMarketing/smsMarketingApi': {
+      useEstimateSmsAudienceMutation: () => [
+        () => ({ unwrap: () => new Promise(resolve => pending.push(resolve)) }),
+        { reset() {}, isLoading: false },
+      ],
+    },
+  });
+  const render = segment => lifecycle.render(() => AudienceBuilder({
+    audience: { ...presentation.defaultAudience(), segment }, onChange() {}, message: 'Bonjour',
+    frequencyCapDays: 3, maxRecipients: 100, onEstimate: value => reports.push(value),
+  }));
+  const first = render('one_booking');
+  assert.doesNotMatch(nodeText(first), /Liste de numéros/);
+  const verified = nodes(first).find(n => n.type === 'input' && n.props.type === 'checkbox');
+  assert.ok(verified.props.checked && verified.props.disabled);
+  t.mock.timers.tick(1000);
+  render('inactive_drivers');
+  t.mock.timers.tick(1000);
+  assert.equal(pending.length, 2);
+  pending[1]({ recipients: 12 });
+  await flush();
+  pending[0]({ recipients: 800 });
+  await flush();
+  assert.deepEqual(reports.filter(Boolean), [{ recipients: 12 }]);
+});
+
+test('manager never loads or refreshes recipient pages, including after campaign completion', t => {
+  const lifecycle = componentHooks();
+  t.after(() => lifecycle.close());
+  const campaign = { ...savedCampaign({ name: 'Test', message: 'Bonjour', audience: presentation.defaultAudience() }),
+    status: 'sending', stats: null, failures: [] };
+  const calls = [];
+  const api = {
+    SMS_PERMISSIONS: hooks.SMS_PERMISSIONS,
+    useGetSmsCampaignQuery: () => ({ currentData: campaign }),
+    useGetSmsRecipientsQuery: (_args, config) => {
+      calls.push(config.skip);
+      return { refetch: () => assert.fail('unexpected recipient refresh') };
+    },
+    useCancelSmsCampaignMutation: hooks.useCancelSmsCampaignMutation,
+    useResumeSmsCampaignMutation: hooks.useResumeSmsCampaignMutation,
+    useDuplicateSmsCampaignMutation: hooks.useDuplicateSmsCampaignMutation,
+  };
+  const { CampaignDetail } = load('app/(admin)/sms-marketing/CampaignDetail.tsx', {
+    ...apiMocks, react: lifecycle.react, '@/lib/features/profile/profileApi': managerProfile,
+    '@/lib/features/smsMarketing/smsMarketingApi': api,
+  });
+  const render = () => lifecycle.render(() => CampaignDetail({ id: campaign.id, status, onBack() {}, onOpen() {} }));
+  render();
+  campaign.status = 'completed';
+  render();
+  assert.deepEqual(calls, [true, true]);
 });
 
 for (const terminal of ['completed', 'cancelled', 'failed']) {

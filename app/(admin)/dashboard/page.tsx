@@ -20,7 +20,7 @@ import {
   TrendChart,
 } from "@/app/components/charts/Charts";
 import type { MetricCard } from "@/lib/features/admin/types";
-import { isMarketerRole } from "@/lib/features/auth/adminRoles";
+import { isAdminRole, isMarketerRole } from "@/lib/features/auth/adminRoles";
 import {
   useGetDashboardQuery,
   useGetMarketingStatsQuery,
@@ -75,7 +75,7 @@ const DashboardSkeleton = ({ label }: { label: string }) => (
 export default function DashboardPage() {
   const { data: profile, isLoading: isProfileLoading } = useGetCurrentUserProfileQuery();
   const marketer = isMarketerRole(profile?.user.role);
-  const roleReady = Boolean(profile?.user.role);
+  const roleReady = marketer || isAdminRole(profile?.user.role);
   const marketing = useGetMarketingStatsQuery(undefined, { skip: !marketer });
   const { data, isLoading, error, refetch, isFetching } = useGetDashboardQuery(undefined, {
     skip: !roleReady || marketer,

@@ -78,6 +78,7 @@ const roleLabel: Record<string, string> = {
   admin: "Admin",
   super_admin: "Super admin",
   marketer: "Marketeur",
+  marketing_manager: "Responsable marketing",
 };
 
 const downloadBlob = (blob: Blob, filename: string) => {
@@ -544,7 +545,7 @@ function UsersList() {
                       </div>
                     ) : user.role === "admin" ||
                       user.role === "super_admin" ||
-                      user.role === "marketer" ? (
+                      user.role === "marketer" || user.role === "marketing_manager" ? (
                       <div>
                         <small style={{ color: "var(--color-text-muted)" }}>
                           {roleLabel[user.role]}

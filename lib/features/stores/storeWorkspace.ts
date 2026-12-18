@@ -12,10 +12,10 @@ export function readStoreWorkspace(search: string, from: string, to: string): St
   const q = new URLSearchParams(search);
   const range = validStoreRange(q.get('from') ?? '', q.get('to') ?? '')
     ? { from: q.get('from')!, to: q.get('to')! } : { from, to };
-  const tabs = ['monitoring', 'overview', 'metrics', 'reviews', 'versions', 'builds', 'vitals', 'alerts', 'syncs', 'configuration', 'access', 'audit'];
+  const tabs = ['growth', 'monitoring', 'overview', 'metrics', 'reviews', 'versions', 'builds', 'vitals', 'alerts', 'syncs', 'configuration', 'access', 'audit'];
   const value = (key: string, max = 100) => (q.get(key) ?? '').slice(0, max);
   const page = Number(q.get('page'));
-  return { ...range, tab: tabs.includes(value('tab')) ? value('tab') : 'monitoring',
+  return { ...range, tab: tabs.includes(value('tab')) ? value('tab') : 'growth',
     platform: ['google', 'apple'].includes(value('platform')) ? value('platform') as 'google' | 'apple' : '',
     page: Number.isInteger(page) && page >= 1 && page <= 100000 ? page : 1,
     country: value('country', 32), version: value('version'), search: value('search', 200),
@@ -33,7 +33,7 @@ export function storeWorkspaceQuery(state: StoreWorkspaceState) {
 }
 export function storeIssueMessage(code: string | null) {
   const messages: Record<string, string> = {
-    STORE_PARTIAL_IMPORT: 'Certaines sources ont été importées, mais d’autres restent indisponibles. Consultez les codes de diagnostic dans Performances avant de relancer.',
+    STORE_PARTIAL_IMPORT: 'Import incomplet. Consultez le détail de la tentative dans Imports et alertes ou les diagnostics dans Versions et stabilité → Plantages et lenteurs.',
     PROVIDER_DUPLICATE_ROW: 'Le store a renvoyé des lignes répétées. La partition incomplète a été ignorée ; les données précédentes sont conservées.',
     STORE_DISABLED: 'Cette intégration est désactivée. Un administrateur peut l’activer dans Configuration.',
     STORE_NOT_CONFIGURED: 'Les accès serveur de cette plateforme sont incomplets.',
@@ -44,7 +44,7 @@ export function storeIssueMessage(code: string | null) {
     GOOGLE_WIF_CONFIGURATION_INVALID: 'La configuration de la fédération AWS vers Google est invalide.',
     GOOGLE_WIF_TEMPORARY_AWS_CREDENTIALS_REQUIRED: 'La fédération Google attend une identité AWS temporaire valide sur le serveur. Utilisez un rôle AWS ou une session temporaire ; relancez ensuite le test de connexion.',
     GOOGLE_REPORTS_BUCKET_NOT_CONFIGURED: 'Le bucket des rapports Google Play manque ou son identifiant est invalide. Les avis et les statistiques utilisent des accès distincts.',
-    APPLE_ANALYTICS_REQUEST_REQUIRED: 'Apple n’a pas encore été invité à produire les rapports de statistiques. Un administrateur doit les demander dans Imports et alertes › Imports.',
+    APPLE_ANALYTICS_REQUEST_REQUIRED: 'Apple n’a pas encore été invité à produire les rapports de statistiques. Un administrateur doit les demander dans Supervision technique › Imports.',
     REPORTS_NOT_YET_AVAILABLE: 'Au moment de cet import, le store n’avait encore publié aucun rapport pour cette période. Les stores publient avec un à trois jours de retard (Apple : 24 à 48 heures après la première demande) : relancez l’import.',
     VITALS_NOT_YET_AVAILABLE: 'Google ne fournit pas encore de mesures de performance pour cette période.',
     CAPABILITY_CHECK_FAILED: 'Certains accès sont refusés ou incomplets. Consultez le détail de chaque source.',
@@ -56,7 +56,8 @@ export function storeIssueMessage(code: string | null) {
     PROVIDER_TEMPORARILY_UNAVAILABLE: 'Le store est temporairement indisponible. Consultez les prochaines tentatives.',
     GOOGLE_CATALOG_TEMPORARY_EDIT_NOT_ALLOWED: 'La lecture des versions Google exige une autorisation serveur dédiée. Consultez Configuration.',
     // Fraîcheur et déroulement des imports.
-    STORE_DATA_STALE_OR_MISSING: 'Aucun import réussi depuis plus de 36 heures : les données de ce store ne sont plus à jour.',
+    STORE_DATA_STALE_OR_MISSING: 'Aucun import réussi pour cette source depuis plus de 36 heures.',
+    STORE_REPORTS_NEVER_IMPORTED: 'Aucun import de rapports enregistré pour cette application. Vérifiez les accès et lancez un import de rapports.',
     STORE_SYNC_ALREADY_ACTIVE: 'Un import de ces données est déjà en cours. Attendez qu’il se termine avant d’en relancer un.',
     SYNC_DEADLINE_EXCEEDED: 'L’import a dépassé le temps autorisé. Choisissez une période plus courte puis relancez.',
     SYNC_PROCESSING_FAILED: 'Erreur inattendue pendant l’import. Relancez ; si elle revient, signalez-la à l’équipe technique.',

@@ -57,8 +57,19 @@ export const integrationTone = (state: string): MonitorTone =>
     } as Record<string, MonitorTone>
   )[state] ?? "neutral";
 
+// Older APIs returned "error" for the same technical alerts.
+export const alertSeverity = (severity: string) => severity === "error" ? "critical" : severity;
 export const severityTone = (severity: string): MonitorTone =>
-  severity === "critical" ? "critical" : severity === "warning" ? "warning" : "neutral";
+  alertSeverity(severity) === "critical" ? "critical" : severity === "warning" ? "warning" : "neutral";
+
+export function lastCompletedImport(
+  rows: { task: string; state: string; completedAt: string | null }[],
+) {
+  return rows.filter((row) => ["catalog", "reviews", "reports", "vitals"].includes(row.task) && row.state === "succeeded")
+    .map((row) => row.completedAt)
+    .filter((at): at is string => !!at && Number.isFinite(Date.parse(at)))
+    .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+}
 
 const day = (time: number) => new Date(time).toISOString().slice(0, 10);
 
@@ -117,13 +128,21 @@ export function freshness(
   completedAt: string | null,
   state: string,
   now = Date.now(),
+  errorCode?: string | null,
 ): { tone: MonitorTone; label: string } {
+  if (state === "failed" && errorCode === "STORE_PARTIAL_IMPORT")
+    return { tone: "critical", label: "Import incomplet" };
+  if (state === "pending" || state === "queued") return { tone: "neutral", label: "En attente" };
+  if (state === "running") return { tone: "neutral", label: "En cours" };
+  if (state === "unavailable") return { tone: "warning", label: "Données indisponibles" };
+  if (state === "unknown") return { tone: "warning", label: "À vérifier" };
   if (jobTone(state) === "critical")
     return { tone: "critical", label: "Dernier import en échec" };
+  if (jobTone(state) !== "good") return { tone: "neutral", label: "État inconnu" };
   const time = completedAt ? Date.parse(completedAt) : NaN;
   if (!Number.isFinite(time)) return { tone: "neutral", label: "Jamais importé" };
   const hours = (now - time) / 3600000;
-  if (hours <= 26) return { tone: "good", label: "À jour" };
+  if (hours <= 36) return { tone: "good", label: "À jour" };
   if (hours <= 72) return { tone: "warning", label: "En retard" };
   return { tone: "critical", label: "Obsolète" };
 }

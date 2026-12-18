@@ -25,7 +25,7 @@ import {
   type AdminNotification,
 } from "@/lib/features/notifications/notificationsApi";
 import { useLogoutMutation } from "@/lib/features/auth/authApi";
-import { getAdminRoleLabel, isMarketerRole } from "@/lib/features/auth/adminRoles";
+import { getAdminRoleLabel, isAdminRole, isMarketingManager } from "@/lib/features/auth/adminRoles";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
 import { useAppDispatch, useAppSelector } from "@/lib/hooks";
 import { beginNavigation } from "@/app/components/navigation/NavigationLoader";
@@ -34,6 +34,7 @@ import { setAuthenticated } from "@/lib/features/auth/authSlice";
 
 import styles from "./Topbar.module.css";
 import { adminLocation } from './navigation';
+import { refundNotificationHref } from '@/lib/features/creditRefunds/policy';
 
 /* Recherche globale : personnes, trajets, paiements et tickets (GET /admin/search). */
 const SEARCH_TARGET = "/search";
@@ -57,6 +58,8 @@ const NOTIFICATION_TARGETS: Array<{ pattern: RegExp; href: string }> = [
 ];
 
 const resolveNotificationTarget = (notification: AdminNotification) => {
+  const refundTarget = refundNotificationHref(notification.data);
+  if (refundTarget) return refundTarget;
   const type =
     typeof notification.data?.type === "string" ? notification.data.type : "";
   if (type === "field_request_created") {
@@ -77,12 +80,13 @@ export const Topbar = () => {
   /* La cloche doit refléter l'état réel sans recharger la page : on interroge
      le serveur a intervalle regulier tant qu'un onglet admin est ouvert. */
   const { data: profile } = useGetCurrentUserProfileQuery();
-  const marketer = isMarketerRole(profile?.user.role);
+  const marketer = !isAdminRole(profile?.user.role);
+  const hideNotifications = isMarketingManager(profile?.user.role) || !!profile?.user.passwordChangeRequired;
   const push = useAdminWebPush(profile?.user.id, profile?.user.role === "admin" || profile?.user.role === "super_admin");
   const { data: notificationsData, isLoading: isLoadingNotifications } =
     useGetNotificationsQuery(
       { limit: 20 },
-      { pollingInterval: 15_000, skipPollingIfUnfocused: true, refetchOnFocus: true, refetchOnReconnect: true }
+      { skip: hideNotifications, pollingInterval: 15_000, skipPollingIfUnfocused: true, refetchOnFocus: true, refetchOnReconnect: true }
     );
   const [markNotificationsAsRead] = useMarkNotificationsAsReadMutation();
   const [markAllNotificationsAsRead, { isLoading: isMarkingAll }] =
@@ -91,7 +95,7 @@ export const Topbar = () => {
   const [searchDraft, setSearchDraft] = useState("");
   const panelRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
-  const location = adminLocation(pathname);
+  const location = adminLocation(pathname, profile?.user.role);
   const router = useRouter();
   /* Le champ reflète la recherche active de la liste des utilisateurs. La
      lecture passe par l'URL du navigateur et non par useSearchParams: ce
@@ -170,14 +174,14 @@ export const Topbar = () => {
   const unreadCount = notificationsData?.unreadCount ?? 0;
   const seenRequests = useRef<{user?: string; ids: Set<string>} | null>(null);
   useEffect(() => {
-    if (!notificationsData || !profile?.user.id) return;
+    if (marketer || !notificationsData || !profile?.user.id) return;
     const requests=notificationsData.notifications.filter(n=>n.data?.type==='field_request_created');
     if (seenRequests.current?.user===profile.user.id) {
       const fresh=requests.find(n=>!n.isRead && !seenRequests.current!.ids.has(n.id));
       if (fresh) notify(<Link href={resolveNotificationTarget(fresh) ?? '/demandes-agents'}>{fresh.title} — Voir la demande</Link>,'info');
     }
     seenRequests.current={user:profile.user.id,ids:new Set(requests.map(n=>n.id))};
-  },[notificationsData,profile?.user.id]);
+  },[notificationsData,profile?.user.id,marketer]);
   const relativeFormatter = useMemo(
     () =>
       new Intl.DateTimeFormat("fr-CD", {
@@ -318,7 +322,7 @@ export const Topbar = () => {
           )}
         </button>
 
-        <div ref={panelRef} className={styles.notificationWrapper}>
+        {!hideNotifications && <div ref={panelRef} className={styles.notificationWrapper}>
           <button
             type="button"
             className={`${styles.ghostButton} ${styles.notificationButton}`}
@@ -401,7 +405,7 @@ export const Topbar = () => {
               )}
             </div>
           ) : null}
-        </div>
+        </div>}
 
         <Link href="/profile" className={styles.profile}>
           <span className={styles.avatar}>{initials}</span>

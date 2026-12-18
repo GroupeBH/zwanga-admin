@@ -1,4 +1,7 @@
 "use client";
+import { canAccessMarketing, isMarketingManager } from "@/lib/features/auth/adminRoles";
+import { clearCampaignTarget, readTarget } from "@/lib/features/marketing/marketing";
+import { TargetFields, TargetLabel } from "../marketing/TargetFields";
 import { useRef, useState } from "react";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
 import {
@@ -33,6 +36,25 @@ const kinds = {
   operational: "Opérationnel",
   marketing: "Marketing",
 };
+const populations = {
+  all: "Toutes les installations",
+  anonymous: "Sans compte",
+  linked: "Compte associé",
+  driver: "Conducteurs",
+  passenger: "Passagers",
+};
+
+function CampaignAudience({ audience }: { audience: CampaignInput["audience"] }) {
+  return (
+    <>
+      {audience.environment} · {audience.platform ?? "Android et iOS"} · {populations[audience.population]}
+      <TargetLabel target={audience} />
+      {audience.belowBuild ? ` · build < ${audience.belowBuild}` : ""}
+      {audience.inactiveDays ? ` · inactivité ≥ ${audience.inactiveDays} jours` : ""}
+    </>
+  );
+}
+
 function CampaignForm({
   campaign,
   saved,
@@ -42,14 +64,25 @@ function CampaignForm({
   saved: (id: string) => void;
   close: () => void;
 }) {
+  const {data:profile}=useGetCurrentUserProfileQuery();
+  const manager=isMarketingManager(profile?.user.role);
+  const canSegment=canAccessMarketing(profile?.user.role);
   const [title, setTitle] = useState(campaign?.title ?? ""),
     [body, setBody] = useState(campaign?.body ?? "");
   const [kind, setKind] = useState<CampaignInput["kind"]>(
-    campaign?.kind ?? "information",
+    campaign?.kind ?? (manager?"marketing":"information"),
   );
   const [audience, setAudience] = useState<CampaignInput["audience"]>(
-    campaign?.audience ?? { environment: "staging", population: "all" },
+    ()=>{
+      if(campaign) return campaign.audience;
+      const transfer = canSegment && typeof window !== "undefined" &&
+        new URLSearchParams(window.location.search).get("nouvelle") === "1";
+      const target = transfer ? readTarget(window.location.search) : null;
+      return {environment:"staging",population:target?.role??(target?"linked":"all"),
+        segment:target?.segment,zoneId:target?.zoneId};
+    },
   );
+  const promotional= !["update","maintenance","operational"].includes(kind);
   const [expiresAt, setExpiresAt] = useState(() =>
     localDateTime(
       campaign?.expiresAt ?? new Date(Date.now() + 86400000).toISOString(),
@@ -118,8 +151,8 @@ function CampaignForm({
                   setKind(e.target.value as CampaignInput["kind"])
                 }
               >
-                {Object.entries(kinds).map(([value, label]) => (
-                  <option key={value} value={value}>
+                {Object.entries(kinds).filter(([key])=>!manager||!["update","operational","maintenance"].includes(key)).map(([value, label]) => (
+                  <option key={value} value={value} disabled={!!(audience.segment||audience.zoneId) && ["update","maintenance","operational"].includes(value)}>
                     {label}
                   </option>
                 ))}
@@ -171,14 +204,8 @@ function CampaignForm({
                   })
                 }
               >
-                {Object.entries({
-                  all: "Toutes les installations",
-                  anonymous: "Sans compte",
-                  linked: "Compte associé",
-                  driver: "Conducteurs",
-                  passenger: "Passagers",
-                }).map(([v, l]) => (
-                  <option key={v} value={v}>
+                {Object.entries(populations).map(([v, l]) => (
+                  <option key={v} value={v} disabled={v==="anonymous" && !!(audience.segment||audience.zoneId)}>
                     {l}
                   </option>
                 ))}
@@ -223,6 +250,9 @@ function CampaignForm({
               />
             </Field>
           </div>
+          {canSegment && promotional && audience.population!=="anonymous" &&
+            <TargetFields value={audience} change={next=>setAudience({...audience,...next,
+              population:audience.population==="all"&&(next.segment||next.zoneId)?"linked":audience.population})}/>}
           <Field label="Message">
             <textarea
               required
@@ -287,13 +317,19 @@ function CampaignDetail({
   const busy = op.busy || detail.isFetching || !!detail.error;
   const act = async (kind: "approve" | "launch" | "cancel") => {
     if (!campaign || !allowed?.[kind] || busy) return;
-    const prompt =
-      kind === "launch"
-        ? `Envoyer « ${campaign.title} » aux installations éligibles de ${campaign.audience.environment} (${campaign.audience.platform ?? "Android et iOS"}, ${campaign.audience.population})${scheduledAt ? " à la date choisie" : " maintenant"} ? Les messages transmis ne sont pas rappelables.`
-        : kind === "approve"
-          ? `Approuver le contenu et la population de « ${campaign.title} » ?`
-          : "Annuler les prochains envois ? Les notifications déjà transmises ne peuvent pas être rappelées.";
-    if (!(await confirmAction(prompt))) return;
+    const message = kind === "cancel" ? (
+      "Annuler les prochains envois ? Les notifications déjà transmises ne peuvent pas être rappelées."
+    ) : (
+      <>
+        {kind === "approve"
+          ? `Approuver « ${campaign.title} » pour cette audience ?`
+          : `Envoyer « ${campaign.title} » ${scheduledAt ? "à la date choisie" : "maintenant"} ?`}
+        <br />
+        <CampaignAudience audience={campaign.audience} />
+        {kind === "launch" && <><br />Les messages transmis ne peuvent pas être rappelés.</>}
+      </>
+    );
+    if (!(await confirmAction({ message }))) return;
     void op.run(
       async () => {
         const at =
@@ -348,16 +384,7 @@ function CampaignDetail({
             {kinds[campaign.kind]} · Expire le {dateLabel(campaign.expiresAt)}
           </p>
           <p>
-            Cible : {campaign.audience.environment} ·{" "}
-            {campaign.audience.platform ?? "Android et iOS"} ·{" "}
-            {campaign.audience.population}
-            {campaign.audience.belowBuild
-              ? ` · build < ${campaign.audience.belowBuild}`
-              : ""}
-            {campaign.audience.inactiveDays
-              ? ` · inactivité ≥ ${campaign.audience.inactiveDays} jours`
-              : ""}
-            .
+            <CampaignAudience audience={campaign.audience} />
           </p>
           <p>
             Estimation actuelle :{" "}
@@ -479,7 +506,16 @@ export function MobileCampaignsPanel({
 }) {
   const [page, setPage] = useState(1),
     [selected, setSelected] = useState(""),
-    [form, setForm] = useState<MobileCampaign | "new" | null>(null);
+    [form, setForm] = useState<MobileCampaign | "new" | "invalid" | null>(()=>{
+      if(typeof window==="undefined" || !permissions.includes("mobile.campaigns.create"))return null;
+      const params=new URLSearchParams(window.location.search);
+      if (params.get("nouvelle") !== "1") return null;
+      return readTarget(window.location.search) ? "new" : "invalid";
+    });
+  const closeForm = () => {
+    clearCampaignTarget();
+    setForm(null);
+  };
   const q = useGetMobileCampaignsQuery(
     { page, limit: 25 },
     { pollingInterval: 15000, skipPollingIfUnfocused: true },
@@ -517,7 +553,7 @@ export function MobileCampaignsPanel({
                 key: c.id,
                 cells: [
                   c.title,
-                  `${c.audience.environment} · ${c.audience.platform ?? "Android et iOS"} · ${c.audience.population}`,
+                  `${c.audience.environment} · ${c.audience.platform ?? "Android et iOS"} · ${populations[c.audience.population]}`,
                   stateLabel(c.state),
                   dateLabel(c.expiresAt),
                   <button
@@ -540,13 +576,21 @@ export function MobileCampaignsPanel({
           </>
         )}
       </section>
-      {form && (
+      {form === "invalid" && (
+        <p role="alert">
+          Critères d’audience invalides.{" "}
+          <button type="button" className={shared.secondaryButton} onClick={closeForm}>
+            Retour aux campagnes
+          </button>
+        </p>
+      )}
+      {form && form !== "invalid" && permissions.includes("mobile.campaigns.create") && (
         <CampaignForm
           key={typeof form === "string" ? form : `${form.id}/${form.revision}`}
           campaign={typeof form === "string" ? undefined : form}
-          close={() => setForm(null)}
+          close={closeForm}
           saved={(id) => {
-            setForm(null);
+            closeForm();
             setSelected(id);
           }}
         />

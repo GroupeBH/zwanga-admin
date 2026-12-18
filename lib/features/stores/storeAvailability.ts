@@ -118,16 +118,21 @@ export function sourceNeedsAction(source: StoreSource, now = Date.now()) {
 }
 /** Étiquette courte d'une source : l'accès d'abord, puis la fraîcheur des données. */
 export function sourceBadge(source: StoreSource, now = Date.now()): { label: string; tone: "good" | "warning" | "neutral" } {
+  if (sourceStuckFor(source, now) !== null) return { label: "Import bloqué", tone: "warning" };
+  if (source.lastJob?.state === "pending") return { label: "En attente", tone: "neutral" };
+  if (source.lastJob?.state === "running") return { label: "En cours", tone: "neutral" };
+  if (source.lastJob?.state === "failed" && source.lastJob.errorCode === "STORE_PARTIAL_IMPORT")
+    return { label: "Import incomplet", tone: "warning" };
   if (source.state !== "ready")
     return {
       label: SOURCE_STATE_LABEL[source.state] ?? source.state,
       tone: source.state === "unchecked" || source.state === "disabled" ? "neutral" : "warning",
     };
-  if (sourceStuckFor(source, now) !== null) return { label: "Import bloqué", tone: "warning" };
   if (sourceStaleFor(source, now) !== null) return { label: "Pas à jour", tone: "warning" };
   if (!source.lastJob) return { label: "Jamais importé", tone: "warning" };
   if (source.lastJob.state === "unavailable") return { label: "Pas encore de données", tone: "warning" };
   if (sourceNeedsAction(source, now)) return { label: "Dernier import en échec", tone: "warning" };
+  if (source.lastJob.processed === 0) return { label: "Aucun nouvel élément", tone: "neutral" };
   return { label: "À jour", tone: "good" };
 }
 export function canImportSource(source: StoreSource) {

@@ -24,6 +24,7 @@ import styles from "./UserFinancialActions.module.css";
 import detailStyles from "./UserDetails.module.css";
 
 import { confirmAction } from "@/app/components/ui/Feedback";
+import { FinanceOtpConfirmation } from '../payments/FinanceOtpConfirmation';
 
 const tokens = (value: number) =>
   `${new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 2 }).format(value)} jetons`;
@@ -48,6 +49,9 @@ export default function UserFinancialActions({
   const summary = useGetUserFinancialSummaryQuery(user.id);
   const profile = useGetCurrentUserProfileQuery();
   const canManage = isAdminRole(profile.data?.user.role);
+  const canAdjust = profile.data?.user.role === 'super_admin';
+  const [otpCode, setOtpCode] = useState('');
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [adjust, adjustmentState] = useAdjustAdminWalletMutation();
   const [attach, attachmentState] = useAttachUserReferrerMutation();
   const [direction, setDirection] = useState<"credit" | "debit" | null>(null);
@@ -94,7 +98,7 @@ export default function UserFinancialActions({
 
   const submitAdjustment = async (event: FormEvent) => {
     event.preventDefault();
-    if (busy.current || !canManage || !storageKey) return;
+    if (busy.current || !canAdjust || !storageKey || !/^\d{6}$/.test(otpCode)) return;
     const signedAmount =
       Number(amount.replace(",", ".")) * (direction === "debit" ? -1 : 1);
     const knownBalance =
@@ -115,7 +119,7 @@ export default function UserFinancialActions({
       if (!confirmed) return;
     }
     const intent = pending ?? {
-      requestId: crypto.randomUUID(),
+      requestId,
       userId: user.id,
       amount: signedAmount,
       reason: reason.trim(),
@@ -133,8 +137,9 @@ export default function UserFinancialActions({
     setFailure("");
     setNotice("");
     try {
-      await adjust(intent).unwrap();
+      await adjust({ ...intent, otpCode }).unwrap();
       sessionStorage.removeItem(storageKey);
+      setRequestId(crypto.randomUUID());
       setPending(null);
       setDirection(null);
       setAmount("");
@@ -143,7 +148,8 @@ export default function UserFinancialActions({
         `${tokens(Math.abs(intent.amount))} ${intent.amount > 0 ? "ajoutés" : "retirés"}. L’opération est enregistrée et la notification utilisateur est prise en charge par le backend.`,
       );
     } catch (error) {
-      if (definitiveRejection(error)) {
+      // A rejected OTP says nothing about a previous request whose reply was lost.
+      if (definitiveRejection(error) && Number(getApiErrorStatus(error)) !== 403) {
         sessionStorage.removeItem(storageKey);
         setPending(null);
       }
@@ -155,6 +161,7 @@ export default function UserFinancialActions({
       );
     } finally {
       busy.current = false;
+      setOtpCode('');
     }
   };
 
@@ -308,7 +315,7 @@ export default function UserFinancialActions({
               être convertie en argent par l’utilisateur.
             </p>
           </div>
-          {canManage && !direction && (
+          {canAdjust && !direction && (
             <div className={styles.actions}>
               <button
                 type="button"
@@ -352,9 +359,9 @@ export default function UserFinancialActions({
         ) : (
           !summary.error && <p className={styles.muted}>Solde non chargé.</p>
         )}
-        {!canManage && (
+        {!canAdjust && (
           <p className={styles.muted}>
-            Seuls les administrateurs peuvent ajouter ou retirer des jetons.
+            Seul le super administrateur peut ajouter ou retirer des jetons, avec confirmation SMS.
           </p>
         )}
         {loadError}
@@ -366,7 +373,7 @@ export default function UserFinancialActions({
           </p>
         )}
         {noticeBlock}
-        {direction && canManage && (
+        {direction && canAdjust && (
           <form className={styles.form} onSubmit={submitAdjustment}>
             <h3>
               {direction === "credit"
@@ -394,8 +401,8 @@ export default function UserFinancialActions({
                 step="0.01"
                 required
                 value={amount}
-                disabled={!!pending}
-                onChange={(event) => setAmount(event.target.value)}
+                disabled={!!pending || adjustmentState.isLoading}
+                onChange={(event) => { setAmount(event.target.value); setOtpCode(''); }}
               />
             </label>
             <label className={styles.field}>
@@ -405,8 +412,8 @@ export default function UserFinancialActions({
                 maxLength={400}
                 required
                 value={reason}
-                disabled={!!pending}
-                onChange={(event) => setReason(event.target.value)}
+                disabled={!!pending || adjustmentState.isLoading}
+                onChange={(event) => { setReason(event.target.value); setOtpCode(''); }}
                 placeholder="Correction, geste commercial, référence du ticket…"
               />
             </label>
@@ -416,12 +423,17 @@ export default function UserFinancialActions({
               </p>
             )}
             {invalid && amount && <p className={styles.muted}>{invalid}</p>}
+            <FinanceOtpConfirmation intent={{ action: 'wallet_adjustment', targetId: user.id,
+              payload: { requestId: pending?.requestId ?? requestId,
+                amount: pending?.amount ?? Number(amount.replace(',', '.')) * (direction === 'debit' ? -1 : 1),
+                reason: pending?.reason ?? reason.trim() } }}
+              code={otpCode} onCode={setOtpCode} disabled={!!invalid || adjustmentState.isLoading || !storageKey} />
             <div className={styles.actions}>
               <button
                 className={
                   direction === "debit" ? shared.dangerButton : shared.primaryButton
                 }
-                disabled={!!invalid || adjustmentState.isLoading || !storageKey}
+                disabled={!!invalid || adjustmentState.isLoading || !storageKey || !/^\d{6}$/.test(otpCode)}
               >
                 {adjustmentState.isLoading
                   ? "Enregistrement…"

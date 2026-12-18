@@ -26,6 +26,8 @@ import {
 } from "./CaseOperations";
 import { PackCaseEstimate } from "./DocumentPacks";
 import { QuoteForm } from "./QuoteForm";
+import { DocumentQuoteSummary } from './DocumentQuoteSummary';
+import { DocumentContractPanel } from './DocumentContractPanel';
 import { statusBadge } from "./statusBadge";
 import shared from "../styles/page.module.css";
 import s from "./services.module.css";
@@ -97,7 +99,7 @@ export function CaseDetail({ item, offering, documentLabel }: {
                     : ""
               }`}
             >
-              {step.label}
+              {quote?.intake && step.status === 'quoted' ? 'Rendez-vous' : quote?.intake && step.status === 'accepted' ? 'Entériné' : step.label}
             </li>
           ))}
         </ol>
@@ -110,11 +112,15 @@ export function CaseDetail({ item, offering, documentLabel }: {
           émettez un nouveau devis.
         </p>
       )}
+      {application.relatedDocumentCaseId && <p className={s.notice}>
+        Demande liée au dossier {application.relatedDocumentCaseId}. {quote?.intake
+          ? 'Le demandeur a signé un contrat distinct. Vérifiez le règlement du dossier initial avant validation.'
+          : 'Émettez un devis distinct. Tout engagement ou remboursement en cours doit être clôturé avant un nouvel accord.'}
+      </p>}
       {documentsAdded && (
         <p className={`${s.notice} ${s.noticeWarning}`}>
-          Des documents ont été ajoutés après engagement. Consultez l’historique
-          pour les examiner séparément : le devis et les paiements existants
-          n’ont pas été modifiés.
+          Des documents complémentaires ont été demandés. Consultez l’historique pour retrouver le dossier lié.
+          Les anciens ajouts sans dossier lié nécessitent un examen manuel ; ne modifiez pas le contrat initial.
         </p>
       )}
 
@@ -165,6 +171,7 @@ export function CaseDetail({ item, offering, documentLabel }: {
         )}
       </section>
 
+      {quote?.contract && <DocumentContractPanel key={quote.contract.digest} item={item} onDone={done} />}
       {panel && (
         <section
           ref={panelRef}
@@ -184,7 +191,7 @@ export function CaseDetail({ item, offering, documentLabel }: {
           </div>
           {panel === "quote" ? (
             <QuoteForm
-              key={quote?.version ?? 0}
+              key={`${quote?.version ?? 0}:${item.updatedAt}:${offering?.terms?.version}`}
               item={item}
               offering={offering}
               onDone={done}
@@ -288,9 +295,9 @@ export function CaseDetail({ item, offering, documentLabel }: {
       )}
 
       {quote && (
-        <section className={s.block} aria-label="Devis">
+        <section className={s.block} aria-label={quote.intake ? "Contrat" : "Devis"}>
           <div className={s.blockHead}>
-            <h3>Devis v{quote.version}</h3>
+            <h3>{quote.intake ? 'Contrat' : 'Devis'} v{quote.version}</h3>
             <span
               className={`${shared.badge} ${
                 item.acceptedAt
@@ -302,14 +309,16 @@ export function CaseDetail({ item, offering, documentLabel }: {
             >
               {item.acceptedAt
                 ? `Accepté le ${new Date(item.acceptedAt).toLocaleString("fr-FR")}`
-                : item.canAccept
+                : item.awaitingSignatures ? "Signatures à vérifier" : item.canAccept
                   ? "En attente de l’acceptation du titulaire"
                   : "Acceptation verrouillée"}
             </span>
           </div>
-          {!item.acceptedAt && !item.canAccept && (
+          {!item.acceptedAt && !item.canAccept && !item.awaitingSignatures && (
             <p className={s.muted}>
-              Acceptation verrouillée (contrat, ouverture ou validité).
+              {item.blockedByCommitment
+                ? 'Contrat signé. Clôturez le dossier en cours et vérifiez son règlement avant de fixer le rendez-vous.'
+                : 'Acceptation verrouillée (contrat, ouverture ou validité).'}
             </p>
           )}
           <div className={s.tiles}>
@@ -329,6 +338,7 @@ export function CaseDetail({ item, offering, documentLabel }: {
             </div>
           </div>
           <p>{quote.description}</p>
+          <DocumentQuoteSummary quote={quote} options={offering?.documentOptions} />
           <dl className={s.facts}>
             <div>
               <dt>Prestataire</dt>
@@ -388,6 +398,7 @@ export function CaseDetail({ item, offering, documentLabel }: {
               <li key={event.id}>
                 <span>
                   {labels[event.action] ?? event.action}
+                  {event.detail?.resultCaseId && ` · Nouveau dossier lié : ${event.detail.resultCaseId}`}
                   {!!event.detail?.addedDocuments?.length &&
                     ` · Documents ajoutés : ${event.detail.addedDocuments
                       .map((code) => documentLabel(item.serviceCode, code))

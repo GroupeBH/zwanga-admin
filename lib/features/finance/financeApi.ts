@@ -257,10 +257,10 @@ export const financeApi = baseApi.injectEndpoints({
     }),
 
     adjustAdminWallet: builder.mutation<WalletAccount, AdjustWalletPayload>({
-      query: ({ userId, amount, reason, requestId }) => ({
+      query: ({ userId, amount, reason, requestId, otpCode }) => ({
         url: `/admin/wallets/${userId}/adjustments`,
         method: "POST",
-        body: { amount, reason, requestId },
+        body: { amount, reason, requestId, otpCode },
       }),
       invalidatesTags: ["Wallets"],
     }),

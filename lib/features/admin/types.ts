@@ -190,7 +190,7 @@ export interface DocumentFundingRequest {
 }
 
 // Nest backend enums
-export type UserRole = "driver" | "passenger" | "admin" | "super_admin" | "marketer";
+export type UserRole = "driver" | "passenger" | "admin" | "super_admin" | "marketer" | "marketing_manager";
 export type UserStatus = "active" | "inactive" | "suspended" | "pending_kyc";
 export type KycStatus = "pending" | "approved" | "rejected";
 
@@ -317,7 +317,7 @@ export interface AdminAccountsResponse {
 }
 
 // Trip types from Nest backend
-export type TripStatus = "upcoming" | "ongoing" | "completed" | "cancelled";
+export type TripStatus = "upcoming" | "ongoing" | "completed" | "cancelled" | "expired";
 export type Coordinates = [number, number] | null;
 
 export interface SanitizedUser {
@@ -332,6 +332,7 @@ export interface SanitizedUser {
 }
 
 export interface Trip {
+  tripRequestId?: string | null;
   id: string;
   driverId: string;
   driver: SanitizedUser | null;
@@ -363,6 +364,8 @@ export type BookingStatus =
   | "accepted"
   | "rejected"
   | "cancelled"
+  | "no_show"
+  | "boarding_uncertain"
   | "completed"
   | "expired";
 
@@ -382,6 +385,14 @@ export interface Booking {
   passenger: User | null;
   numberOfSeats: number;
   status: BookingStatus;
+  pickedUp?: boolean;
+  pickedUpAt?: string | null;
+  pickedUpConfirmedAt?: string | null;
+  pickedUpConfirmedByPassenger?: boolean;
+  droppedOff?: boolean;
+  droppedOffAt?: string | null;
+  droppedOffConfirmedAt?: string | null;
+  droppedOffConfirmedByPassenger?: boolean;
   paymentStatus?: BookingPaymentStatus;
   paymentAmount?: number | null;
   paymentCurrency?: string;

@@ -47,7 +47,7 @@ export const caseHints: Record<string, string> = {
 };
 
 export type CasePanel = 'quote' | 'owner' | 'ledger' | `status:${string}`;
-type CaseState = Pick<ServiceCase, 'status' | 'serviceCode' | 'acceptedAt' | 'ownerId' | 'quote' | 'canAccept'>;
+type CaseState = Pick<ServiceCase, 'status' | 'serviceCode' | 'acceptedAt' | 'ownerId' | 'quote' | 'canAccept' | 'awaitingSignatures' | 'blockedByCommitment'> & Partial<Pick<ServiceCase, 'finances'>>;
 
 export const canQuote = (item: Pick<ServiceCase, 'status' | 'serviceCode' | 'acceptedAt'>) =>
   !item.acceptedAt && item.serviceCode === 'documents' &&
@@ -79,10 +79,12 @@ export interface CaseNextStep {
 
 /** What an operator should do now, and every other action still allowed on the dossier. */
 export function caseNextStep(item: CaseState): CaseNextStep {
-  const quotable = canQuote(item);
+  const quotable = !item.quote?.intake && canQuote(item);
+  const needsFunding = item.quote?.intake && item.status === 'accepted' && !item.finances?.fundedMinor;
   const allowed: CasePanel[] = [
     ...(quotable ? ['quote' as const] : []),
-    ...(nextStates[item.status] ?? []).map((status): CasePanel => `status:${status}`),
+    ...(nextStates[item.status] ?? []).filter(status => !(item.quote?.intake && status === 'reviewing') &&
+      !(needsFunding && status === 'processing')).map((status): CasePanel => `status:${status}`),
     ...(item.ownerId ? [] : ['owner' as const]),
     ...(item.acceptedAt ? ['ledger' as const] : []),
   ];
@@ -104,11 +106,25 @@ export function caseNextStep(item: CaseState): CaseNextStep {
       return step('En attente des compléments du demandeur',
         'Reprenez l’étude dès que le demandeur a fourni les informations demandées.', 'status:reviewing');
     case 'quoted':
+      if (item.quote?.intake) {
+        if (item.blockedByCommitment) return step('Contrat signé · dossier initial en cours',
+          'Vérifiez la clôture et le règlement du dossier initial avant de proposer un rendez-vous.', undefined, 'team');
+        const slot = item.quote.intake.appointment;
+        if (!item.awaitingSignatures) return step('Contrat indisponible', 'Vérifiez la validité et l’ouverture du service.', undefined, 'team');
+        if (slot?.state === 'proposed') return step('Réponse au rendez-vous attendue', 'Le demandeur peut confirmer ou demander un autre créneau.');
+        if (slot?.state === 'confirmed') return step('Rendez-vous confirmé', 'Contrôlez les originaux et entérinez le contrat au rendez-vous.', undefined, 'team');
+        return step(slot ? 'Nouveau créneau demandé' : 'Proposer un rendez-vous', 'Vérifiez les pièces jointes et fixez le rendez-vous ci-dessous.', undefined, 'team');
+      }
+      if (item.awaitingSignatures) return step('Faire signer les deux exemplaires',
+        'Imprimez la version approuvée ci-dessous. Vérifiez les originaux signés avant de confirmer.', undefined, 'team');
       if (!item.ownerId) return step('Rattacher le titulaire', 'Cette demande web n’est liée à aucun compte : le titulaire ne peut pas accepter le devis dans l’application tant qu’il n’est pas rattaché.', 'owner', 'team');
       return item.canAccept
         ? step('En attente de l’acceptation du titulaire', 'Le devis est proposé. Le titulaire doit l’accepter lui-même dans l’application.')
         : step('Acceptation verrouillée', 'Le titulaire ne peut pas accepter ce devis (contrat, ouverture du service ou validité dépassée). Vérifiez le contrat ou remplacez le devis.', 'quote', 'team');
     case 'accepted':
+      if (needsFunding) return step('Préparer les démarches',
+        'Contrat entériné. Enregistrez le justificatif de l’avance au prestataire avant de lancer les démarches.', 'ledger');
+      if (item.quote?.intake) return step('Démarrer le traitement', 'Avance enregistrée. Lancez les démarches pour les documents signés.', 'status:processing');
       return step('Démarrer le traitement', 'Le devis est accepté. Lancez les démarches, puis enregistrez chaque versement vérifié.', 'status:processing');
     case 'processing':
       return step('Démarches en cours', 'Dès que les documents sont prêts, passez le dossier à « À remettre ».', 'status:ready');

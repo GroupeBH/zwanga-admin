@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { BarChart3, CalendarDays, ClipboardList, MapPinned, Megaphone, Plus, ShieldCheck, Target, TrendingUp, UserCheck, UserPlus, Users } from "lucide-react";
-import { isAdminRole } from "@/lib/features/auth/adminRoles";
+import { isAdminRole, isMarketingManager } from "@/lib/features/auth/adminRoles";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
 import { useCreateFieldOrganizationMutation, useGetFieldMembersQuery, useGetFieldOrganizationsQuery } from "@/lib/features/partners/fieldAgentsApi";
@@ -32,7 +32,11 @@ type Tab = "members" | "targets" | "zones" | "cards" | "requests" | "reports" | 
 
 export default function TerrainAgentsPage() {
   const { data: profile, isLoading: loadingProfile } = useGetCurrentUserProfileQuery();
-  const canManage = isAdminRole(profile?.user.role) && !profile?.user.passwordChangeRequired;
+  const role = profile?.user.role;
+  const unlocked = !profile?.user.passwordChangeRequired;
+  // Le responsable marketing pilote les équipes (objectifs, zones, suivi) ; les admins gèrent aussi les comptes, cartes et primes.
+  const canManage = (isAdminRole(role) || isMarketingManager(role)) && unlocked;
+  const canAdminister = isAdminRole(role) && unlocked;
   const { data: organizations, isLoading: loadingTeams, error: teamsError } = useGetFieldOrganizationsQuery(undefined, { skip: !canManage });
   const teams = useMemo(() => (organizations?.items ?? []).filter((item) => item.partnerTypes.some((type) => type.type === "FIELD_MARKETING")), [organizations]);
   const [selectedId, setSelectedId] = useState("");
@@ -84,7 +88,7 @@ export default function TerrainAgentsPage() {
           <h2>Accès réservé</h2>
           <p className={shared.mutedText}>{profile?.user.passwordChangeRequired
             ? "Changez d'abord votre mot de passe pour gérer les équipes terrain."
-            : "Cette page est réservée aux administrateurs Zwanga."}</p>
+            : "Cette page est réservée aux administrateurs Zwanga et au responsable marketing."}</p>
         </section>
       </div>
     );
@@ -106,7 +110,9 @@ export default function TerrainAgentsPage() {
       <header className={styles.pageHead}>
         <div>
           <h1>Agents de terrain</h1>
-          <p className={shared.mutedText}>Gérez les équipes qui recrutent des conducteurs sur le terrain, leurs accès au portail partenaire et leurs objectifs.</p>
+          <p className={shared.mutedText}>{canAdminister
+            ? "Gérez les équipes qui recrutent des conducteurs sur le terrain, leurs accès au portail partenaire et leurs objectifs."
+            : "Suivez les équipes qui recrutent des conducteurs sur le terrain, fixez leurs objectifs et leurs zones. L’ajout d’agents, les cartes et les bonus restent gérés par l’administration."}</p>
         </div>
       </header>
 
@@ -118,22 +124,24 @@ export default function TerrainAgentsPage() {
         !teamsError && (
           <section className={`${shared.section} ${styles.empty}`}>
             <span className={styles.emptyIcon}><Megaphone size={24} /></span>
-            <h2>Créez votre première équipe terrain</h2>
-            <p className={shared.mutedText}>Une équipe regroupe des agents qui recrutent sur une même zone (par exemple une commune de Kinshasa). Vous y ajouterez ensuite les agents et leurs objectifs mensuels.</p>
-            <button type="button" className={shared.primaryButton} onClick={() => setDialog("team")}><Plus size={16} />Créer une équipe</button>
+            <h2>{canAdminister ? "Créez votre première équipe terrain" : "Aucune équipe terrain pour l’instant"}</h2>
+            <p className={shared.mutedText}>{canAdminister
+              ? "Une équipe regroupe des agents qui recrutent sur une même zone (par exemple une commune de Kinshasa). Vous y ajouterez ensuite les agents et leurs objectifs mensuels."
+              : "Un administrateur crée les équipes et y ajoute les agents. Vous pourrez ensuite fixer leurs objectifs et leurs zones ici."}</p>
+            {canAdminister && <button type="button" className={shared.primaryButton} onClick={() => setDialog("team")}><Plus size={16} />Créer une équipe</button>}
           </section>
         )
       ) : <>
         <section className={styles.teamCard} aria-label="Équipe sélectionnée">
           <div className={styles.teamCardTop}>
-            <TeamSwitcher teams={teams} current={team} onSelect={selectTeam} onCreate={() => setDialog("team")} />
+            <TeamSwitcher teams={teams} current={team} onSelect={selectTeam} onCreate={canAdminister ? () => setDialog("team") : undefined} />
             <div className={styles.teamCardMeta}>
               <StatusPill status={team.status} />
               {team.createdAt && <span className={styles.metaText}><CalendarDays size={14} aria-hidden="true" />Créée le {new Date(team.createdAt).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })}</span>}
             </div>
-            <button type="button" className={`${shared.primaryButton} ${styles.addButton}`} disabled={!teamActive} title={teamActive ? undefined : "L'équipe doit être active pour accueillir des agents"} onClick={() => setDialog("agent")}>
+            {canAdminister && <button type="button" className={`${shared.primaryButton} ${styles.addButton}`} disabled={!teamActive} title={teamActive ? undefined : "L'équipe doit être active pour accueillir des agents"} onClick={() => setDialog("agent")}>
               <UserPlus size={16} />Ajouter un agent
-            </button>
+            </button>}
           </div>
           <dl className={styles.teamStats}>
             <Stat icon={<Users size={16} />} label="Agents" value={members ? formatNumber(stats.agents) : null} />
@@ -163,25 +171,25 @@ export default function TerrainAgentsPage() {
           <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
             {tab === "members" && (
               <MembersPanel team={team} teamActive={teamActive} members={members?.items} loading={loadingMembers} error={membersError} period={period}
-                onAdd={() => setDialog("agent")} onEditTargets={() => selectTab("targets")} />
+                canAdminister={canAdminister} onAdd={() => setDialog("agent")} onEditTargets={() => selectTab("targets")} />
             )}
             {tab === "targets" && (
               <TargetsPanel key={`${team.id}:${period}`} organizationId={team.id} teamActive={teamActive} members={members?.items} loading={loadingMembers} error={membersError}
                 period={period} onPeriodChange={setPeriod} onDirtyChange={setTargetsDirty} />
             )}
             {tab === "zones" && <ZonesPanel organizationId={team.id} members={members?.items ?? []} editable={teamActive} />}
-            {tab === "cards" && <CardsPanel key={team.id} organizationId={team.id} members={members?.items ?? []} />}
-            {tab === "requests" && <RequestsPanel key={team.id} organizationId={team.id} />}
-            {tab === "reports" && <ReportsPanel organizationId={team.id} members={members?.items ?? []} />}
+            {tab === "cards" && <CardsPanel key={team.id} organizationId={team.id} members={members?.items ?? []} readOnly={!canAdminister} />}
+            {tab === "requests" && <RequestsPanel key={team.id} organizationId={team.id} readOnly={!canAdminister} />}
+            {tab === "reports" && <ReportsPanel organizationId={team.id} members={members?.items ?? []} history={canAdminister} />}
             {tab === "ranking" && <RankingPanel />}
             {tab === "performance" && <PerformancePanel organizationId={team.id} />}
           </div>
         </section>
       </>}
 
-      {dialog === "team" && <CreateTeamDialog onClose={() => setDialog(null)} onCreated={(id) => { setSelectedId(id); setPeriod(currentMonth()); setTab("members"); setDialog(null); }} />}
+      {dialog === "team" && canAdminister && <CreateTeamDialog onClose={() => setDialog(null)} onCreated={(id) => { setSelectedId(id); setPeriod(currentMonth()); setTab("members"); setDialog(null); }} />}
 
-      {dialog === "agent" && team && (
+      {dialog === "agent" && team && canAdminister && (
         <Dialog title="Ajouter un agent" description={<>À l&apos;équipe « {team.displayName} »</>} busy={agentBusy} onClose={() => setDialog(null)}>
           <FieldAgentForm
             organizationId={team.id}

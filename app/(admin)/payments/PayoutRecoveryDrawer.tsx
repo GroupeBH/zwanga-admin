@@ -52,6 +52,7 @@ export function PayoutRecoveryDrawer({ target, onClose, onOpen }: {
   const [confirmed, setConfirmed] = useState(false);
   const [notReceived, setNotReceived] = useState(false);
   const [otpCode, setOtpCode] = useState('');
+  const [otpOperation, setOtpOperation] = useState<'retry' | 'release'>('retry');
   const [orderNumber, setOrderNumber] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,13 +64,20 @@ export function PayoutRecoveryDrawer({ target, onClose, onOpen }: {
   const payout = data?.payout;
   const authorized = canManagePayout(target.kind, profile?.user.role);
   const unavailable = busy || query.isFetching || !!query.error || !payout;
-  const canRelease = payout && !replacement && canReleasePayout(payout);
+  const canMutateFunds = profile?.user.role === 'super_admin';
+  const canRelease = canMutateFunds && payout && !replacement && canReleasePayout(payout);
   const canRetry = payout && !replacement && canRetryPayout(payout, profile?.user.role);
   const replacementId = payout?.retry?.replacementId ?? replacement?.id;
   const retryLabel = payout && ["pending", "initiated"].includes(payout.status)
     ? "Débloquer et relancer au même numéro" : "Relancer au même numéro";
   const retryError = payoutEvidenceError(reason, evidenceReference) || (!confirmed || !notReceived ? "Confirmez la non-réception et la non-exécution définitive." : null);
-  const closingIncident = target.kind === "driver" && payout?.recoveryBlocked === true && payout.status === "succeeded";
+  const closingIncident = canMutateFunds && target.kind === "driver" && payout?.recoveryBlocked === true && payout.status === "succeeded";
+  const financialAction = closingIncident ? 'close' : canRetry && canRelease ? otpOperation : canRetry ? 'retry' : 'release';
+  const needsOtp = target.kind === 'driver' || financialAction === 'retry';
+  const proof = { reason: reason.trim(), evidenceReference: evidenceReference.trim() };
+  const releasePayload = { ...proof, expectedReference: payout?.expectedReference ?? '', confirmedNotPaid: true as const };
+  const otpPayload = financialAction === 'close' ? proof : financialAction === 'retry'
+    ? { ...releasePayload, confirmedNotReceived: true } : releasePayload;
   const formError = payout && (closingIncident
     ? payoutEvidenceError(reason, evidenceReference) || (!confirmed ? "Confirmez le rapprochement financier." : null)
     : resolutionError(payout, reason, evidenceReference, confirmed));
@@ -89,6 +97,7 @@ export function PayoutRecoveryDrawer({ target, onClose, onOpen }: {
     setError(null);
     setConfirmed(false);
     setNotReceived(false);
+    setOtpCode('');
     try { await query.refetch().unwrap(); }
     catch { /* The query error is shown separately from mutation results. */ }
     finally { actionLock.current = false; setBusy(false); }
@@ -96,8 +105,11 @@ export function PayoutRecoveryDrawer({ target, onClose, onOpen }: {
 
   const perform = async (action: "reconcile" | "release" | "close" | "retry") => {
     if (actionLock.current || unavailable || !authorized || !payout) return;
+    if (action !== 'reconcile' && !canMutateFunds) return;
+    if (action === 'release' && !canRelease || action === 'close' && !closingIncident) return;
+    if (action !== 'reconcile' && action !== financialAction) return;
     if (action === "retry" && (!canRetry || retryError)) { setError(retryError || "Relance non autorisée."); return; }
-    if (action === 'retry' && !/^\d{6}$/.test(otpCode)) { setError('Saisissez le code SMS de confirmation.'); return; }
+    if (action !== 'reconcile' && needsOtp && !/^\d{6}$/.test(otpCode)) { setError('Saisissez le code SMS de confirmation.'); return; }
     if (action !== "reconcile" && action !== "retry" && formError) { setError(formError); return; }
     if (action === "reconcile" && orderNumber.trim().length > 120) {
       setError("Le numéro de commande ne doit pas dépasser 120 caractères.");
@@ -140,12 +152,13 @@ export function PayoutRecoveryDrawer({ target, onClose, onOpen }: {
         await resolveNotPaid({ ...target, body: {
           expectedReference: fresh.payout.expectedReference!,
           reason: reason.trim(), evidenceReference: evidenceReference.trim(), confirmedNotPaid: true,
+          ...(target.kind === 'driver' ? { otpCode } : {}),
         } }).unwrap();
       } else if (action === "close") {
         if (target.kind !== "driver" || !fresh.payout.recoveryBlocked || fresh.payout.status !== "succeeded")
           throw new Error("Cet incident n'est plus ouvert. Le dossier a été actualisé.");
         await closeIncident({ id: target.id, body: {
-          reason: reason.trim(), evidenceReference: evidenceReference.trim(),
+          reason: reason.trim(), evidenceReference: evidenceReference.trim(), otpCode,
         } }).unwrap();
       } else {
         if (fresh.payout.status === "succeeded") throw new Error("Ce versement est déjà confirmé comme réussi.");
@@ -246,7 +259,8 @@ export function PayoutRecoveryDrawer({ target, onClose, onOpen }: {
                 <RefreshCw size={15} /> Vérifier sans renvoyer d'argent
               </button>
             </div> : null}
-            {canRelease || closingIncident || canRetry ? <form onSubmit={(event) => { event.preventDefault(); if (closingIncident || canRelease) void perform(closingIncident ? "close" : "release"); }}>
+            {!canMutateFunds ? <p className={styles.notice}>Libération, clôture et relance réservées au super administrateur. La vérification sans envoi reste disponible.</p> : null}
+            {canRelease || closingIncident || canRetry ? <form onSubmit={(event) => { event.preventDefault(); void perform(financialAction); }}>
               <h3>{closingIncident ? "Clôturer l'incident" : canRetry ? "Confirmer et relancer le retrait non reçu" : "Résoudre le retrait non reçu"}</h3>
               <p className={styles.notice}>{closingIncident
                 ? "Clôturez uniquement après rapprochement financier. Le versement reste réussi et déduit du solde : aucun remboursement n'est créé."
@@ -269,14 +283,20 @@ export function PayoutRecoveryDrawer({ target, onClose, onOpen }: {
                 <span>Le bénéficiaire confirme ne pas avoir reçu cet argent.</span>
               </label> : null}
               <div className={styles.modalActions}>
-                {canRelease || closingIncident ? <button type="submit" className={styles.dangerButton} disabled={unavailable || !!formError}>
+                {canRelease && canRetry ? <label className={styles.field}>Opération à confirmer
+                  <select value={otpOperation} disabled={unavailable} onChange={event => { setOtpOperation(event.target.value as 'retry' | 'release'); setOtpCode(''); }}>
+                    <option value="retry">Relancer au même numéro</option>
+                    <option value="release">Libérer sans renvoyer d’argent</option>
+                  </select>
+                </label> : null}
+                {needsOtp ? <FinanceOtpConfirmation
+                  intent={{ action: financialAction === 'close' ? 'driver_payout_close' : financialAction === 'release' ? 'driver_payout_resolve'
+                    : target.kind === 'driver' ? 'driver_payout_retry' : 'referral_withdrawal_retry', targetId: target.id, payload: otpPayload }}
+                  code={otpCode} onCode={setOtpCode} disabled={unavailable || !!(financialAction === 'retry' ? retryError : formError)} /> : null}
+                {canRelease || closingIncident ? <button type="submit" className={styles.dangerButton} disabled={unavailable || !!formError || financialAction === 'retry' || needsOtp && !/^\d{6}$/.test(otpCode)}>
                   {busy ? "Traitement…" : closingIncident ? "Clôturer l'incident" : "Confirmer la libération"}
                 </button> : null}
-                {canRetry && !retryError ? <FinanceOtpConfirmation
-                  intent={{ action: target.kind === 'driver' ? 'driver_payout_retry' : 'referral_withdrawal_retry', targetId: target.id,
-                    payload: { expectedReference: payout.expectedReference!, reason: reason.trim(), evidenceReference: evidenceReference.trim(), confirmedNotPaid: true, confirmedNotReceived: true } }}
-                  code={otpCode} onCode={setOtpCode} disabled={unavailable} /> : null}
-                {canRetry ? <button type="button" className={styles.secondaryButton} disabled={unavailable || !!retryError || !/^\d{6}$/.test(otpCode)} onClick={() => perform("retry")}>
+                {canRetry ? <button type="button" className={styles.secondaryButton} disabled={unavailable || !!retryError || financialAction !== 'retry' || !/^\d{6}$/.test(otpCode)} onClick={() => perform("retry")}>
                   {busy ? "Traitement…" : retryLabel}
                 </button> : null}
               </div>

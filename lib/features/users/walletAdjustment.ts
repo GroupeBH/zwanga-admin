@@ -45,7 +45,7 @@ export function readAdjustmentIntent(
       return null;
     return adjustmentError(value.amount, value.reason, Number.MAX_SAFE_INTEGER)
       ? null
-      : value;
+      : { requestId: value.requestId, userId: value.userId, amount: value.amount, reason: value.reason };
   } catch {
     return null;
   }

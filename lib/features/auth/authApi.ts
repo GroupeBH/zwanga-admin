@@ -62,7 +62,8 @@ export const authApi = baseApi.injectEndpoints({
         method: "POST",
         body,
       }),
-      invalidatesTags: ["AdminProfile"],
+      // En cas de refus, une relecture du profil démonterait le formulaire et
+      // effacerait le message d’erreur. Un succès met fin à la session.
     }),
     logout: builder.mutation<AuthMessage, void>({
       query: () => ({

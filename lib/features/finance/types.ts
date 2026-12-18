@@ -134,6 +134,7 @@ export interface AdminWalletQuery {
 }
 
 export interface AdjustWalletPayload {
+  otpCode: string;
   userId: string;
   amount: number;
   reason: string;

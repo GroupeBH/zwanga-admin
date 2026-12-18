@@ -7,7 +7,7 @@ const ts = require('typescript');
 // Deterministic hook/HTTP harness: no SMS, browser storage or provider calls.
 function harness(send = async () => ({ maskedPhone: '***123' })) {
   const slots = [], effects = [], calls = [];
-  let cursor = 0, code = '';
+  let cursor = 0, code = '', disabled = false;
   let intent = { action: 'direct_payout', payload: { amount: 10000, phone: '+243891234567' } };
   const onCode = value => { code = value; };
   const file = path.join(__dirname, '../app/(admin)/payments/FinanceOtpConfirmation.tsx');
@@ -39,13 +39,14 @@ function harness(send = async () => ({ maskedPhone: '***123' })) {
   const flatten = node => !node || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(flatten) : [node, ...flatten(node.props?.children)];
   const render = () => {
     cursor = 0;
-    const tree = flatten(loaded.FinanceOtpConfirmation({ intent, code, onCode, disabled: false }));
+    const tree = flatten(loaded.FinanceOtpConfirmation({ intent, code, onCode, disabled }));
     for (const effect of effects.splice(0)) effect();
     return tree;
   };
   render();
   return {
     calls, render,
+    disabled: value => { disabled = value; },
     intent: next => { intent = next; render(); },
     code: () => code,
     input: value => render().find(e => e.type === 'input').props.onChange({ target: { value } }),
@@ -90,3 +91,29 @@ test('SMS failure shows a safe error and never submits a financial transaction',
   assert.match(error.props.children, /Aucun argent envoyé/);
   assert.doesNotMatch(error.props.children, /private provider/);
 });
+
+test('disabled financial form cannot request an OTP even through its handler', async () => {
+  const h = harness(); h.disabled(true); await h.send();
+  assert.equal(h.calls.length, 0);
+});
+
+for (const changed of [
+  { action: 'driver_payout_close' }, { targetId: 'other-user' },
+  { payload: { amount: 26, reason: 'Motif vérifié', requestId: 'original' } },
+  { payload: { amount: 25, reason: 'Nouveau motif vérifié', requestId: 'original' } },
+  { payload: { amount: 25, reason: 'Motif vérifié', requestId: 'new-key' } },
+]) test(`intent changes clear OTP and sent notice: ${JSON.stringify(changed)}`, async () => {
+  const h = harness();
+  const original = { action: 'wallet_adjustment', targetId: 'user', payload: { amount: 25, reason: 'Motif vérifié', requestId: 'original' } };
+  h.intent(original); await h.send(); h.input('123456'); h.intent({ ...original, ...changed });
+  assert.equal(h.code(), ''); assert.equal(h.render().some(e => e.props.role === 'status'), false);
+});
+
+for (const action of ['field_performance_bonus', 'driver_payout_resolve', 'driver_payout_close'])
+  test(`${action}: changed period or evidence invalidates the SMS`, async () => {
+    const h = harness();
+    h.intent({ action, targetId: 'target', payload: { period: '2026-11', evidenceReference: 'PROOF-1' } });
+    await h.send(); h.input('123456');
+    h.intent({ action, targetId: 'target', payload: { period: '2026-10', evidenceReference: 'PROOF-2' } });
+    assert.equal(h.code(), ''); assert.equal(h.render().some(e => e.props.role === 'status'), false);
+  });

@@ -150,7 +150,7 @@ export function StoreRecordList({ kind, platform, page, setPage, editable, canMa
       )}
       <p className={styles.muted}>
         {kind === "performance"
-          ? "Les taux journaliers Android et les plantages iOS sont aussi consultables dans Tableau de bord › Indicateurs. L’absence de signalement ne garantit pas l’absence d’erreur."
+          ? "Les taux journaliers Android et les plantages iOS sont aussi consultables dans Données détaillées › Indicateurs. L’absence de signalement ne garantit pas l’absence d’erreur."
           : "Ces états sont ceux donnés par Google et Apple lors du dernier import : ce ne sont pas des décisions prises par Zwanga."}
       </p>
     </section>

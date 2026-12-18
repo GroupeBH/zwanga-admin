@@ -1,4 +1,9 @@
 "use client";
+import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
+import { canAccessMarketing, isMarketingManager } from "@/lib/features/auth/adminRoles";
+import { useMarketingBudgetQuery } from "@/lib/features/marketing/marketingApi";
+import { TargetLabel } from "../marketing/TargetFields";
+import { CampaignImpact, PausedTest } from "./CampaignImpact";
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Copy, Play, XCircle } from "lucide-react";
@@ -56,6 +61,10 @@ export function CampaignDetail({
   onBack: () => void;
   onOpen: (id: string) => void;
 }) {
+  const {data:profile}=useGetCurrentUserProfileQuery();
+  const manager=isMarketingManager(profile?.user.role);
+  const budget=useMarketingBudgetQuery(undefined,{skip:!manager});
+  const noBudget=manager && (!!budget.error||!budget.currentData?.remaining);
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<SmsRecipient["status"] | "">("");
   const first = useGetSmsCampaignQuery(id);
@@ -64,13 +73,13 @@ export function CampaignDetail({
   const campaign = result.currentData;
   const recipients = useGetSmsRecipientsQuery(
     { id, page, limit: 25, ...(filter ? { status: filter } : {}) },
-    { pollingInterval: live ? 15000 : 0, skipPollingIfUnfocused: true, refetchOnMountOrArgChange: true },
+    { skip: manager, pollingInterval: live ? 15000 : 0, skipPollingIfUnfocused: true, refetchOnMountOrArgChange: true },
   );
   const terminalRefresh = useRef<string | null>(null);
   const { refetch: refetchRecipients, isFetching: recipientsFetching, isUninitialized: recipientsUninitialized } = recipients;
   const campaignStatus = campaign?.status;
   useEffect(() => {
-    if (!campaignStatus || LIVE.includes(campaignStatus) || campaignStatus === "draft") {
+    if (manager || !campaignStatus || LIVE.includes(campaignStatus) || campaignStatus === "draft") {
       terminalRefresh.current = null;
       return;
     }
@@ -80,7 +89,7 @@ export function CampaignDetail({
     if (recipientsFetching || recipientsUninitialized || terminalRefresh.current === key) return;
     terminalRefresh.current = key;
     void refetchRecipients();
-  }, [id, campaignStatus, recipientsFetching, recipientsUninitialized, refetchRecipients]);
+  }, [manager, id, campaignStatus, recipientsFetching, recipientsUninitialized, refetchRecipients]);
   const [cancel, cancelling] = useCancelSmsCampaignMutation();
   const [resume, resuming] = useResumeSmsCampaignMutation();
   const [duplicate, duplicating] = useDuplicateSmsCampaignMutation();
@@ -119,6 +128,7 @@ export function CampaignDetail({
     }
   };
   const restart = async () => {
+    if(!await confirmAction({title:"Reprendre cette campagne ?",message:"Les SMS en attente pourront partir. Vérifiez le test reçu et le budget disponible.",confirmLabel:"Reprendre l’envoi"}))return;
     try {
       await resume({ id: campaign.id, revision: campaign.revision }).unwrap();
       notify("Envoi repris.", "success");
@@ -150,11 +160,12 @@ export function CampaignDetail({
         <div className={styles.detailHead}>
           <div>
             <h2 id="campaign-title">{campaign.name}</h2>
-            <p className={styles.muted}>{describeAudience(campaign.audience)}</p>
+            <p className={styles.muted}>{describeAudience(campaign.audience)}<TargetLabel target={campaign.audience}/></p>
           </div>
           <StatusBadge tone={state.tone} running={campaign.status === "sending"}>{state.label}</StatusBadge>
         </div>
         <p className={styles.muted}>{state.hint}</p>
+        {campaign.status==="paused" && campaign.pauseReason && <p className={styles.warning}>{failureLabel(campaign.pauseReason)}</p>}
 
         {stats ? (
           <>
@@ -206,8 +217,10 @@ export function CampaignDetail({
               <Copy size={16} aria-hidden="true" /> Dupliquer
             </button>
           ) : null}
-          {canSend && campaign.status === "paused" ? (
-            <button type="button" className={shared.primaryButton} disabled={resuming.isLoading} onClick={() => void restart()}>
+          {canSend && campaign.status==="paused" && !(manager && campaign.pauseReason==="SMS_AUDIENCE_CHANGED") && campaign.test?.revision!==campaign.revision &&
+            <PausedTest campaign={campaign} disabled={noBudget||!status.enabled||!status.configured||!status.testPhone}/>}
+          {canSend && campaign.status === "paused" && !(manager && campaign.pauseReason==="SMS_AUDIENCE_CHANGED") ? (
+            <button type="button" className={shared.primaryButton} disabled={resuming.isLoading || noBudget || campaign.test?.revision!==campaign.revision} onClick={() => void restart()}>
               <Play size={16} aria-hidden="true" /> Reprendre l’envoi
             </button>
           ) : null}
@@ -219,7 +232,9 @@ export function CampaignDetail({
         </div>
       </section>
 
-      <section className={shared.section} aria-labelledby="recipients-title" aria-busy={recipients.isFetching}>
+      {canAccessMarketing(profile?.user.role) && campaign.startedAt && campaign.kind!=="field" && !campaign.audience.phones && campaign.audience.phoneVerifiedOnly!==false &&
+        <CampaignImpact id={id} live={live}/>}
+      {!manager && <section className={shared.section} aria-labelledby="recipients-title" aria-busy={recipients.isFetching}>
         <div className={styles.detailHead}>
           <h2 id="recipients-title">Destinataires</h2>
           <div className={styles.chips} role="radiogroup" aria-label="Filtrer les destinataires">
@@ -260,7 +275,7 @@ export function CampaignDetail({
             <Pagination total={recipients.currentData.total} page={page} limit={25} onPage={setPage} unit="destinataire" />
           </>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

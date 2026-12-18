@@ -15,7 +15,9 @@ test('image optimization cannot fetch arbitrary tenants on Amazon S3', async () 
     assert.equal(pattern.hostname.includes('*'), false);
     assert.ok(pattern.hostname.includes('medias-zwanga') || pattern.pathname.startsWith('/medias-zwanga/'));
   }
-  const headers = (await config.headers())[0].headers;
+  const globalEntry = (await config.headers()).find(entry => entry.source === '/:path*');
+  assert.ok(globalEntry, 'the global protection rule must exist');
+  const headers = globalEntry.headers;
   assert.ok(headers.some(h => h.key === 'Content-Security-Policy' && h.value.includes("frame-ancestors 'none'")));
   assert.ok(headers.some(h => h.key === 'X-Content-Type-Options' && h.value === 'nosniff'));
 });

@@ -19,7 +19,7 @@ const nodes = n => n == null || typeof n === 'boolean' ? [] : Array.isArray(n) ?
 const model = load('lib/features/proServices/documentPacks.ts'), money = load('lib/features/proServices/types.ts');
 const tariffs = load('lib/features/proServices/documentTariffs.ts', { './types': money });
 
-test('the list opens a dossier, and its detail shows the submitted vehicle type without inventing one for legacy requests', () => {
+test('the list opens a dossier, and its detail shows the submitted vehicle type without inventing one for legacy requests', async () => {
   const hooks = () => { let cursor = 0; const slots = [];
     return { reset: () => { cursor = 0; }, react: { useState(init) { const i = cursor++; if (!(i in slots)) slots[i] = typeof init === 'function' ? init() : init;
       return [slots[i], value => { slots[i] = typeof value === 'function' ? value(slots[i]) : value; }]; },
@@ -30,16 +30,28 @@ test('the list opens a dossier, and its detail shows the submitted vehicle type 
     createdAt: '2026-12-11T12:00:00Z', origin: 'mobile', events: [],
     application: { fullName: 'Compte de test', documents: [], vehicleDescription: '', plate: '', documentVehicleType: 'taxi' } };
   const list = hooks();
+  const exported = [], requests = [];
+  let current, cyclic = false, resets = 0;
+  const loadExportPage = params => {
+    requests.push(params);
+    return {
+      reset: () => resets++,
+      unwrap: async () => params.cursor
+        ? { items: [item, { ...item, id: 'other', fullName: '=test' }], nextCursor: cyclic ? 'second' : null }
+        : { items: [item], nextCursor: 'second' },
+    };
+  };
   const Page = load('app/(admin)/pro-services/page.tsx', {
     react: list.react, 'react/jsx-runtime': runtime,
     '@/lib/features/proServices/types': money, '@/lib/features/proServices/caseWorkflow': workflow,
-    '@/lib/utils/apiErrors': {}, '@/lib/utils/downloadBlob': {},
-    './CaseDrawer': { CaseDrawer: 'Drawer' }, './ServiceConfiguration': {}, './ServicesTabs': { ServicesTabs: 'Tabs' },
+    '@/lib/utils/apiErrors': {}, '@/lib/utils/downloadBlob': { downloadBlob: blob => exported.push(blob), datedExportName: () => 'test.xls' },
+    './CaseDrawer': { CaseDrawer: 'Drawer' }, './IntakeConfiguration': {}, './ServiceConfiguration': {}, './ServicesTabs': { ServicesTabs: 'Tabs' },
     './statusBadge': { statusBadge: () => '' },
     'lucide-react': { Download: 'Icon', Info: 'Icon', RotateCcw: 'Icon' },
     '@/lib/features/profile/profileApi': { useGetCurrentUserProfileQuery: () => ({}) },
     '@/lib/features/proServices/proServicesApi': {
-      useProCatalogueQuery: () => ({ data: [] }), useProCasesQuery: () => ({ currentData: { items: [item] } }),
+      useProCatalogueQuery: () => ({ data: [] }), useExportCasesPageMutation: () => [loadExportPage],
+      useProCasesQuery: params => { current = params; return { currentData: { items: [item], nextCursor: 'second' } }; },
     },
   }).default;
   const page = () => { list.reset(); return nodes(Page()); };
@@ -50,6 +62,26 @@ test('the list opens a dossier, and its detail shows the submitted vehicle type 
   assert.equal(page().some(n => n.type === 'button' && n.props.children === 'Traiter'), false, 'a dossier waiting for the applicant is not presented as work to do');
   item.status = 'submitted';
 
+  const setField = (id, value) => page().find(n => n.props?.id === id).props.onChange({ target: { value } });
+  setField('svc-doc', 'permis');
+  setField('svc-from', '2026-12-10');
+  setField('svc-to', '2026-12-11');
+  page().find(n => n.props?.children === 'Page suivante').props.onClick();
+  const exportAll = () => page().find(n => n.props?.title?.startsWith?.('Exporter toutes')).props.onClick();
+  await exportAll();
+  assert.equal(current.cursor, 'second');
+  assert.deepEqual(requests, [{ ...current, cursor: undefined }, current]);
+  assert.equal(current.documentCode, 'permis');
+  assert.equal(current.from, new Date(2026, 11, 10).toISOString());
+  assert.equal(current.toExclusive, new Date(2026, 11, 12).toISOString());
+  assert.equal(resets, 2);
+  const csv = await exported[0].text();
+  assert.equal(csv.split('\r\n').length, 3);
+  assert.match(csv, /"'=test"/);
+  cyclic = true;
+  await exportAll();
+  assert.equal(exported.length, 1, 'no partial CSV on cursor loops');
+  assert.ok(page().some(n => n.props?.role === 'alert'));
   const detail = hooks();
   const { CaseDetail } = load('app/(admin)/pro-services/CaseDetail.tsx', {
     react: detail.react, 'react/jsx-runtime': runtime, 'lucide-react': { X: 'Icon' },
@@ -57,6 +89,8 @@ test('the list opens a dossier, and its detail shows the submitted vehicle type 
     '@/lib/features/proServices/types': money, '@/lib/features/proServices/caseWorkflow': workflow,
     './CaseOperations': { CustodyRegister: 'Custody', FinanceSummary: 'Finance', LedgerForm: 'Ledger', OwnerForm: 'Owner', StatusForm: 'Status' },
     './DocumentPacks': { PackCaseEstimate: 'Estimate' }, './QuoteForm': { QuoteForm: 'Quote' },
+    './DocumentQuoteSummary': { DocumentQuoteSummary: 'DocumentQuoteSummary' },
+    './DocumentContractPanel': { DocumentContractPanel: 'DocumentContractPanel' },
     './statusBadge': { statusBadge: () => '' },
   });
   const render = () => { detail.reset(); return nodes(CaseDetail({ item, documentLabel: (_service, code) => code })); };

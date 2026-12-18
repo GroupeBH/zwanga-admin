@@ -51,6 +51,8 @@ export function StoreAvailability({
     .filter((item) => !platform || item.platform === platform)
     .flatMap((item) => item.sources.filter((source) => !task || source.task === task).map((source) => ({ platform: item.platform, source })));
   const issues = rows.filter(({ source }) => sourceNeedsAction(source));
+  const processing = rows.some(({ source }) => ["pending", "running"].includes(source.lastJob?.state ?? ""));
+  const empty = rows.some(({ source }) => source.lastJob?.state === "succeeded" && source.lastJob.processed === 0);
 
   if (result.error)
     return (
@@ -73,8 +75,8 @@ export function StoreAvailability({
         ) : (
           <>
             <CheckCircle2 size={16} aria-hidden="true" className={styles.ok} />
-            Données disponibles
-            <small>Toutes les sources sont à jour. Voir le détail</small>
+            {processing ? "Import en cours" : empty ? "Imports terminés" : "Données disponibles"}
+            <small>{processing ? "Le résultat sera visible après traitement." : empty ? "Au moins une source n’a renvoyé aucun nouvel élément." : "Toutes les sources sont à jour."} Voir le détail</small>
           </>
         )}
       </summary>
@@ -92,6 +94,9 @@ export function StoreAvailability({
               <div>
                 <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
                 <p>{reason || sourceImportMessage(source)}</p>
+                {reason && source.lastJob?.errorCode && source.lastJob.errorCode !== source.reasonCode && (
+                  <p>{sourceImportMessage(source)}</p>
+                )}
                 {source.lastJob ? (
                   <p className={styles.muted}>Dernier import : {formatDateTime(source.lastJob.completedAt ?? source.lastJob.createdAt) || "—"}</p>
                 ) : null}

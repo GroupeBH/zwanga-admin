@@ -8,11 +8,11 @@ const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compile
 const loaded = { exports: {} };
 new Function('exports', 'module', compiled)(loaded.exports, loaded);
 const { redactFinanceAction } = loaded.exports;
-for (const endpointName of ['createDirectPayout', 'retryPayout']) {
+for (const endpointName of ['createDirectPayout', 'retryPayout', 'adjustAdminWallet', 'awardFieldBonus', 'resolvePayoutNotPaid', 'closeDriverPayoutIncident']) {
   test(`redacts ${endpointName} DevTools args and transport without modifying the sent operation`, () => {
     const body = { otpCode: '123456', amount: 5000 };
     const action = { type: 'api/executeMutation/fulfilled', meta: {
-      arg: { endpointName, originalArgs: endpointName === 'retryPayout' ? { id: 'withdrawal', body } : body },
+      arg: { endpointName, originalArgs: ['retryPayout', 'resolvePayoutNotPaid', 'closeDriverPayoutIncident'].includes(endpointName) ? { id: 'withdrawal', body } : body },
       baseQueryMeta: { request: { body: '123456' } }, requestId: 'request',
     } };
     const safe = redactFinanceAction(action);

@@ -1,5 +1,15 @@
 import type { DocumentPackEstimate } from './documentPacks';
+export interface ContractConfig {
+  office: string; rccm: string; nationalId: string; taxId: string; representative: string; capacity: string;
+  dossierRateBps: number; creditRateBps: number; taxRateBps: number;
+}
+export interface Publication {
+  version: string; enabled: boolean; city: string; config: ContractConfig; text: string; validityDays: number;
+  catalogueVersion: number; repaymentInstructions: string;
+  documents: { vehicle: string; code: string; priceMinor?: number; pieces: string[] }[];
+}
 export interface Offering {
+  publication?: Publication;
   code: string;
   name: string;
   description: string;
@@ -7,6 +17,7 @@ export interface Offering {
   engagementEnabled: boolean;
   documentOptions: { code: string; label: string }[];
   terms: {
+    documentContract?: ContractConfig;
     version: string;
     text: string;
     validationReference: string;
@@ -14,6 +25,9 @@ export interface Offering {
   } | null;
 }
 export interface CaseRow {
+  blockedByCommitment?: boolean;
+  awaitingSignatures?: boolean;
+  appointmentState?: 'waiting' | 'confirmed' | 'proposed' | 'reschedule' | 'ratified' | 'unavailable';
   id: string;
   fullName: string;
   serviceCode: string;
@@ -24,6 +38,13 @@ export interface CaseRow {
   documentCodes?: string[];
 }
 export interface Quote {
+  intake?: { signedName: string; signedAt: string; mention: string;
+    appointment?: { id: string; state: 'confirmed' | 'proposed' | 'reschedule'; startsAt: string; address: string } };
+  contractOffer?: { city: string; requiredPieces: string[] };
+  contract?: { sections: { title: string; body: string }[]; digest: string; approvedAt: string;
+    verified?: { signedOn: string; verifiedAt: string } };
+  costBreakdown?: { documents: { code: string; amountMinor: number }[]; feesMinor: number };
+  repaymentInstructions?: string;
   version: number;
   currency: "CDF" | "USD";
   totalMinor: number;
@@ -36,12 +57,14 @@ export interface Quote {
   terms: Offering["terms"];
 }
 export interface ServiceCase extends CaseRow {
+  updatedAt: string;
   ownerId: string | null;
   origin: string;
   acceptedAt: string | null;
   canAccept: boolean;
   quote: Quote | null;
   application: {
+    relatedDocumentCaseId?: string;
     documentVehicleType?: 'moto' | 'private-car' | 'taxi' | 'minibus';
     documentPackEstimate?: DocumentPackEstimate;
     fullName: string;
@@ -77,7 +100,7 @@ export interface ServiceCase extends CaseRow {
     receipt: string;
     returnReceipt: string;
   }[];
-  events: { id: string; action: string; createdAt: string; detail?: { editMode?: string; addedDocuments?: string[]; invalidatedQuoteVersion?: number | null } }[];
+  events: { id: string; action: string; createdAt: string; detail?: { editMode?: string; addedDocuments?: string[]; resultCaseId?: string; invalidatedQuoteVersion?: number | null } }[];
 }
 export const labels: Record<string, string> = {
   submitted: "Reçue",
@@ -98,6 +121,11 @@ export const labels: Record<string, string> = {
   release_ready: "À restituer",
   returned: "Restitué",
   application_updated: "Demande modifiée par le titulaire",
+  contract_replaced: 'Version précédente archivée',
+  contract_signed: "Contrat signé par le demandeur", document_viewed: "Justificatif consulté",
+  appointment_proposed: "Rendez-vous proposé", appointment_confirmed: "Rendez-vous confirmé", appointment_reschedule: "Report demandé",
+  contract_approved: "Accord de principe du titulaire",
+  contract_verified: "Signatures vérifiées par l’équipe",
 };
 export const documentVehicleLabels = {
   moto: 'Moto', 'private-car': 'Voiture privée', taxi: 'Taxi', minibus: 'Minibus',

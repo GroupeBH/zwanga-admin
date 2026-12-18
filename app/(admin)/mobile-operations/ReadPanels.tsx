@@ -16,7 +16,7 @@ import {
   numberLabel,
 } from "@/lib/features/mobileOperations/mobilePresentation";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
-import { isMarketerRole } from "@/lib/features/auth/adminRoles";
+import { isAdminRole } from "@/lib/features/auth/adminRoles";
 import { DataTable, Field, Pager, QueryState, useOperation } from "./ui";
 import shared from "../styles/page.module.css";
 
@@ -396,7 +396,7 @@ export function MobileReleasesPanel() {
             setPage(1);
           }}
         />
-        {!isMarketerRole(profile?.user.role) && (
+        {isAdminRole(profile?.user.role) && (
           <Link href="/app-updates" className={shared.secondaryButton}>
             Gestion existante des versions
           </Link>

@@ -1,7 +1,8 @@
 import { baseApi } from '../api/baseApi';
 
 export type FinanceOtpIntent = {
-  action: 'direct_payout' | 'driver_payout_retry' | 'referral_withdrawal_retry';
+  action: 'direct_payout' | 'driver_payout_retry' | 'referral_withdrawal_retry'
+    | 'wallet_adjustment' | 'field_performance_bonus' | 'driver_payout_resolve' | 'driver_payout_close';
   targetId?: string;
   payload: Record<string, unknown>;
 };

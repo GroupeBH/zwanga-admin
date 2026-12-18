@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   BadgeDollarSign,
   BarChart3,
@@ -8,6 +9,7 @@ import {
   Car,
   CarFront,
   ClipboardList,
+  FileBarChart,
   Coins,
   Crown,
   Download,
@@ -160,6 +162,37 @@ export const marketerGroups: readonly NavGroup[] = [
   },
 ];
 
+const marketingHome: NavItem = {
+  label: "Pilotage marketing", href: "/marketing", icon: BarChart3,
+  keywords: "audiences croissance rétention terrain zones promotions budget campagnes journal",
+};
+const marketingTrips: NavItem = {
+  label: "Trajets en direct", href: "/marketing/trajets", icon: Activity,
+  keywords: "temps réel trajets en cours départs demandes réservations statistiques",
+};
+const marketingReports: NavItem = {
+  label: "Rapports", href: "/marketing/rapports", icon: FileBarChart,
+  keywords: "reporting export excel pdf stores téléchargements avis acquisition",
+};
+
+export function workspaceGroups(role?: string): readonly NavGroup[] {
+  if (role === "marketer") return marketerGroups;
+  if (role === "marketing_manager") return [
+    { label: "Marketing", items: [
+      marketingHome,
+      marketingTrips,
+      marketingReports,
+      { label: "Agents de terrain", href: "/terrain-agents", icon: Megaphone, keywords: "équipes objectifs zones rapports classement recrutement" },
+      { label: "SMS marketing", href: "/sms-marketing", icon: MessageSquareText, keywords: "campagnes relances" },
+    ] },
+    marketerGroups[1],
+  ];
+  if (role === "super_admin") return navGroups.map(group =>
+    group.label === "Croissance commerciale" ? { ...group, items: [marketingHome, marketingTrips, marketingReports, ...group.items] } : group,
+  );
+  return role === "admin" ? navGroups : [];
+}
+
 /** UI visibility follows the permissions returned by NestJS, never a local role guess. */
 export function withStoreNavigation(groups: readonly NavGroup[], permissions: readonly string[]) {
   const items: NavItem[] = [];
@@ -174,8 +207,8 @@ export function withStoreNavigation(groups: readonly NavGroup[], permissions: re
 }
 
 /** A common location label for every admin screen, including nested dossiers. */
-export function adminLocation(pathname: string | null) {
-  const groups = withStoreNavigation(navGroups, ['store.analytics.read', 'mobile.installations.read']);
+export function adminLocation(pathname: string | null, role = "super_admin") {
+  const groups = withStoreNavigation(workspaceGroups(role), ['store.analytics.read', 'mobile.installations.read']);
   const candidates = groups.flatMap(group => group.items.filter(item => !item.paletteOnly).map(item => ({
     href: item.href.split('?')[0], label: item.label, group: group.label,
   }))).sort((a, b) => b.href.length - a.href.length);
@@ -199,6 +232,8 @@ export const isNavItemActive = (
   const [rawPath, rawQuery = ""] = item.href.split("#")[0].split("?");
   if (!pathname) return false;
   if (rawPath === "/dashboard") return pathname === "/dashboard";
+  // « Pilotage marketing » ne s'allume pas sur ses pages sœurs (trajets, rapports).
+  if (rawPath === "/marketing") return pathname === "/marketing";
   if (rawPath === "/pro-services" && (pathname === '/pro-services/tariffs' || pathname.startsWith('/pro-services/tariffs/'))) return false;
   const samePath = pathname === rawPath || pathname.startsWith(`${rawPath}/`);
   if (!samePath) return false;

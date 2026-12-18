@@ -1,4 +1,8 @@
 "use client";
+import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
+import { isMarketingManager } from "@/lib/features/auth/adminRoles";
+import { useMarketingBudgetQuery } from "@/lib/features/marketing/marketingApi";
+import { clearCampaignTarget, numberFr, readTarget } from "@/lib/features/marketing/marketing";
 
 import { MessageSquareText } from "lucide-react";
 
@@ -35,22 +39,32 @@ function CampaignView({ id, status, open, back }: { id: string; status: SmsServi
   const isNew = id === NEW_CAMPAIGN;
   const campaign = useGetSmsCampaignQuery(id, { skip: isNew });
   const sent = !isNew && !!campaign.currentData && campaign.currentData.status !== "draft";
+  if (isNew && typeof window!=="undefined" && !readTarget(window.location.search))
+    return <div role="alert" className={styles.alert}>Critères d’audience invalides. <button type="button" onClick={back}>Retour aux campagnes</button></div>;
   if (sent) return <CampaignDetail id={id} status={status} onBack={back} onOpen={open} />;
   return <CampaignEditor id={isNew ? null : id} status={status} onSaved={open} onLaunched={open} onBack={back} />;
 }
 
 export default function SmsMarketingWorkspace() {
+  const {data:profile}=useGetCurrentUserProfileQuery();
+  const manager=isMarketingManager(profile?.user.role);
+  const tabs=TABS.filter(item=>!manager||item.id!=="desinscriptions");
+  const budget=useMarketingBudgetQuery(undefined,{skip:!manager,refetchOnMountOrArgChange:true,pollingInterval:60000,skipPollingIfUnfocused:true});
   const status = useGetSmsStatusQuery(undefined, { refetchOnMountOrArgChange: true });
   const [rawTab, setTab] = useUrlState<string>("vue", "campagnes");
   const [campaignId, setCampaignId] = useUrlState<string>("campagne", "");
-  const tab = TABS.some((item) => item.id === rawTab) ? rawTab : "campagnes";
+  const tab = tabs.some((item) => item.id === rawTab) ? rawTab : "campagnes";
   const data = status.currentData;
 
   const open = (id: string) => {
+    clearCampaignTarget();
     setTab("campagnes");
     setCampaignId(id);
   };
-  const back = () => setCampaignId("");
+  const back = () => {
+    clearCampaignTarget();
+    setCampaignId("");
+  };
 
   const header = (
     <header className={styles.header}>
@@ -99,6 +113,11 @@ export default function SmsMarketingWorkspace() {
     <div className={shared.page}>
       {header}
 
+      {manager && <div className={styles.warning}>
+        {budget.currentData && !budget.error ? <span>Budget partagé · <strong>{numberFr(budget.currentData.remaining)} crédits restants</strong> sur {numberFr(budget.currentData.dailyCredits)} aujourd’hui, tests compris.</span>
+          : <span>{budget.error?"Budget indisponible.":"Consultation du budget…"}</span>}
+        {" "}<button className={styles.linkButton} type="button" disabled={budget.isFetching} onClick={()=>void budget.refetch()}>Actualiser</button>
+      </div>}
       {!data.enabled || !data.configured ? (
         <p role="status" className={styles.warning}>
           {!data.enabled
@@ -109,7 +128,7 @@ export default function SmsMarketingWorkspace() {
 
       {campaignId ? null : (
         <div className={styles.tabs} role="tablist" aria-label="SMS marketing">
-          {TABS.map((item) => (
+          {tabs.map((item) => (
             <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => setTab(item.id)}>
               {item.label}
             </button>
@@ -124,7 +143,7 @@ export default function SmsMarketingWorkspace() {
       ) : tab === "service" ? (
         <SmsService status={data} />
       ) : (
-        <CampaignList status={data} onOpen={open} onCreate={() => setCampaignId(NEW_CAMPAIGN)} />
+        <CampaignList status={data} onOpen={open} onCreate={() => open(NEW_CAMPAIGN)} />
       )}
     </div>
   );

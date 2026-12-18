@@ -36,6 +36,7 @@ export const USER_ROLE_LABEL: Record<UserRole, string> = {
   admin: "Administrateur",
   super_admin: "Super administrateur",
   marketer: "Marketeur",
+  marketing_manager: "Responsable marketing",
 };
 
 export const GENDER_LABEL: Record<string, string> = {
@@ -49,6 +50,7 @@ export const GENDER_LABEL: Record<string, string> = {
 };
 
 export const TRIP_STATUS_LABEL: Record<TripStatus, string> = {
+  expired: "Expiré",
   upcoming: "À venir",
   ongoing: "En cours",
   completed: "Terminé",
@@ -62,6 +64,8 @@ export const BOOKING_STATUS_LABEL: Record<BookingStatus, string> = {
   cancelled: "Annulée",
   completed: "Terminée",
   expired: "Expirée",
+  no_show: "Passager absent",
+  boarding_uncertain: "Embarquement incertain",
 };
 
 export const BOOKING_PAYMENT_LABEL: Record<BookingPaymentStatus, string> = {

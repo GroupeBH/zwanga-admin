@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   useProCatalogueQuery,
-  useProCasesQuery,
+  useProCasesQuery, useExportCasesPageMutation,
 } from "@/lib/features/proServices/proServicesApi";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
 import {
@@ -14,6 +14,7 @@ import { labels } from "@/lib/features/proServices/types";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
 import { datedExportName, downloadBlob } from "@/lib/utils/downloadBlob";
 import { CaseDrawer } from "./CaseDrawer";
+import { IntakeConfiguration } from './IntakeConfiguration';
 import { ServiceConfiguration } from "./ServiceConfiguration";
 import { ServicesTabs } from "./ServicesTabs";
 import { statusBadge } from "./statusBadge";
@@ -21,7 +22,12 @@ import { Download, Info, RotateCcw } from "lucide-react";
 import shared from "../styles/page.module.css";
 import s from "./services.module.css";
 
-const day = (value: string) => value.slice(0, 10);
+function dayBoundary(value: string, next = false) {
+  if (!value) return undefined;
+  const date = new Date(value + "T00:00:00");
+  if (next) date.setDate(date.getDate() + 1);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
 const DOTS = { team: s.dotTeam, customer: s.dotCustomer, closed: s.dotClosed };
 const AVAILABILITY = {
   open: { label: "Demandes ouvertes", className: shared.badgeSuccess },
@@ -47,10 +53,23 @@ export default function ProServicesPage() {
   const [id, setId] = useState("");
 
   const catalogue = useProCatalogueQuery();
-  const list = useProCasesQuery({
-    cursor,
+  const filters = {
     status: status || undefined,
+    search: search || undefined,
+    documentCode: documentCode || undefined,
+    from: dayBoundary(from),
+    toExclusive: dayBoundary(to, true),
+  };
+  const list = useProCasesQuery({ ...filters, cursor }, {
+    refetchOnMountOrArgChange: true,
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
+    pollingInterval: 30000,
+    skipPollingIfUnfocused: true,
   });
+  const [loadExportPage] = useExportCasesPageMutation();
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   const profile = useGetCurrentUserProfileQuery();
 
   useEffect(() => {
@@ -73,23 +92,7 @@ export default function ProServicesPage() {
       ?.find((service) => service.code === serviceCode)
       ?.documentOptions.find((doc) => doc.code === code)?.label ?? code;
 
-  // Le serveur filtre déjà ; on re-filtre la page chargée pour rester
-  // cohérent si certains critères ne sont pas encore pris en charge.
-  const rows = useMemo(() => {
-    const needle = search.toLowerCase();
-    return (list.currentData?.items ?? []).filter((row) => {
-      if (from && day(row.createdAt) < from) return false;
-      if (to && day(row.createdAt) > to) return false;
-      if (documentCode && row.documentCodes && !row.documentCodes.includes(documentCode))
-        return false;
-      if (
-        needle &&
-        !`${row.fullName} ${row.phone ?? ""}`.toLowerCase().includes(needle)
-      )
-        return false;
-      return true;
-    });
-  }, [list.currentData, from, to, documentCode, search]);
+  const rows = list.currentData?.items ?? [];
 
   const hasFilters = !!(status || documentCode || from || to || searchDraft);
   const resetPaging = () => setCursors([]);
@@ -103,35 +106,54 @@ export default function ProServicesPage() {
     resetPaging();
   };
 
-  // L'API ne filtre que par statut : recherche, dates et type de document
-  // s'appliquent aux demandes chargées, et l'export reprend ce qui est affiché.
-  const handleExport = () => {
-    const cell = (value: string) => `"${value.replace(/"/g, '""')}"`;
-    const header = ["Demandeur", "Téléphone", "Service", "Documents", "Soumise le", "Statut"];
-    const lines = rows.map((row) =>
-      [
-        row.fullName,
-        row.phone ?? "",
-        serviceName(row.serviceCode),
-        (row.documentCodes ?? [])
-          .map((code) => documentLabel(row.serviceCode, code))
-          .join(", "),
-        new Date(row.createdAt).toLocaleDateString("fr-FR"),
-        labels[row.status] ?? row.status,
-      ]
-        .map(cell)
-        .join(";"),
-    );
-    const bom = String.fromCharCode(0xfeff);
-    const eol = String.fromCharCode(13, 10);
-    const csv = bom + [header.map(cell).join(";"), ...lines].join(eol);
-    downloadBlob(
-      new Blob([csv], { type: "text/csv;charset=utf-8" }),
-      datedExportName("demandes-documents-zwanga").replace(/\.xls$/, ".csv"),
-    );
+  const handleExport = async () => {
+    if (exporting || search !== searchDraft.trim()) return;
+    setExporting(true);
+    setExportError("");
+    const cell = (value: string) => {
+      const safe = /^\s*[=+@-]/.test(value) ? "'" + value : value;
+      return '"' + safe.replace(/"/g, '""') + '"';
+    };
+    try {
+      const ids = new Set<string>();
+      const cursorsSeen = new Set<string>();
+      const lines: string[] = [];
+      let next: string | undefined;
+      do {
+        const request = loadExportPage({ ...filters, cursor: next });
+        const page = await request.unwrap().finally(() => request.reset());
+        for (const row of page.items) {
+          if (ids.has(row.id)) continue;
+          ids.add(row.id);
+          lines.push([
+            row.fullName,
+            row.phone ?? "",
+            serviceName(row.serviceCode),
+            (row.documentCodes ?? []).map((code) => documentLabel(row.serviceCode, code)).join(", "),
+            new Date(row.createdAt).toLocaleDateString("fr-FR"),
+            labels[row.status] ?? row.status,
+          ].map(cell).join(";"));
+        }
+        next = page.nextCursor ?? undefined;
+        if (next) {
+          if (cursorsSeen.has(next)) throw new Error("Pagination interrompue");
+          cursorsSeen.add(next);
+        }
+      } while (next);
+      const header = ["Demandeur", "Téléphone", "Service", "Documents", "Soumise le", "Statut"];
+      const csv = "\ufeff" + [header.map(cell).join(";"), ...lines].join("\r\n");
+      downloadBlob(
+        new Blob([csv], { type: "text/csv;charset=utf-8" }),
+        datedExportName("demandes-documents-zwanga").replace(/\.xls$/, ".csv"),
+      );
+    } catch {
+      setExportError("Export interrompu. Aucun fichier créé. Réessayez.");
+    } finally {
+      setExporting(false);
+    }
   };
 
-  const waiting = rows.filter((row) => caseTurn(row.status) === "team").length;
+  const waiting = rows.filter((row) => ((row.awaitingSignatures || row.appointmentState === 'unavailable') && row.appointmentState !== 'proposed') || caseTurn(row.status) === "team").length;
   const availability = documents && AVAILABILITY[documents.availability];
 
   return (
@@ -162,15 +184,17 @@ export default function ProServicesPage() {
           <button
             type="button"
             className={shared.secondaryButton}
-            onClick={handleExport}
-            disabled={!rows.length}
-            title="Exporte les demandes affichées (CSV)"
+            onClick={() => list.refetch()} disabled={list.isFetching}>Actualiser</button>
+          <button type="button" className={shared.secondaryButton} onClick={handleExport}
+            disabled={!rows.length || list.isFetching || list.isError || exporting || searchDraft.trim() !== search}
+            title="Exporter toutes les demandes filtrées (CSV)"
           >
             <Download size={16} aria-hidden="true" />
-            Exporter
+            {exporting ? "Export en cours…" : "Exporter"}
           </button>
         </div>
 
+        {exportError && <p role="alert" className={s.error}>{exportError}</p>}
         <ServicesTabs active="cases" />
 
         <div className={s.chips} role="group" aria-label="Filtrer par statut">
@@ -222,7 +246,7 @@ export default function ProServicesPage() {
               Rechercher un demandeur
             </label>
             <input
-              id="svc-search"
+              id="svc-search" maxLength={180}
               className={shared.filterSearch}
               placeholder="Nom ou téléphone"
               value={searchDraft}
@@ -344,7 +368,7 @@ export default function ProServicesPage() {
                 </tr>
               ) : (
                 rows.map((row) => {
-                  const turn = caseTurn(row.status);
+                  const turn = (row.awaitingSignatures || row.appointmentState === 'unavailable') && row.appointmentState !== 'proposed' ? "team" : caseTurn(row.status);
                   return (
                     <tr
                       key={row.id}
@@ -375,7 +399,7 @@ export default function ProServicesPage() {
                       </td>
                       <td>
                         <span className={statusBadge(row.status)}>
-                          {labels[row.status] ?? row.status}
+                          {row.appointmentState === 'ratified' ? 'Contrat entériné' : row.appointmentState ? 'Contrat signé' : labels[row.status] ?? row.status}
                         </span>
                         {caseHints[row.status] ? (
                           <span
@@ -386,7 +410,9 @@ export default function ProServicesPage() {
                             }
                           >
                             <span className={`${s.dot} ${DOTS[turn]}`} aria-hidden="true" />
-                            {caseHints[row.status]}
+                            {row.appointmentState === 'unavailable' ? 'Contrat à vérifier' : row.appointmentState === 'proposed' ? 'Réponse au rendez-vous attendue' :
+                                row.appointmentState === 'reschedule' ? 'Report demandé' : row.appointmentState === 'waiting' ? 'Rendez-vous à proposer' :
+                                row.appointmentState === 'confirmed' ? 'Rendez-vous confirmé' : row.awaitingSignatures ? "Signatures à vérifier" : caseHints[row.status]}
                           </span>
                         ) : null}
                       </td>
@@ -450,8 +476,7 @@ export default function ProServicesPage() {
           <span>
             Le financement reste verrouillé sans contrat validé. Une demande
             n’est ni un crédit accordé ni une autorisation de conserver des
-            originaux. La recherche, les dates et le type de document filtrent
-            la page chargée ; l’export reprend les demandes affichées.
+            originaux. La recherche et l’export couvrent tous les dossiers correspondant aux filtres.
           </span>
         </p>
       </section>
@@ -475,6 +500,8 @@ export default function ProServicesPage() {
               le contrat validé. Réservé au super-administrateur.
             </p>
           </div>
+          {documents && <IntakeConfiguration key={documents.publication?.version ?? 'initial'} item={documents} />}
+          <h3>Demandes classiques et ouverture du service</h3>
           {catalogue.data?.map((service) => (
             <ServiceConfiguration
               key={`${service.code}-${service.availability}-${service.terms?.version}`}

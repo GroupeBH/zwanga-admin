@@ -5,6 +5,7 @@ import type { Offering } from "@/lib/features/proServices/types";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
 import shared from "../styles/page.module.css";
 import s from "./services.module.css";
+import { configFields, contractDraft, rates, readConfig } from "@/lib/features/proServices/documentContract";
 
 const AVAILABILITY = {
   open: { label: "Demandes ouvertes", className: shared.badgeSuccess },
@@ -15,6 +16,10 @@ const AVAILABILITY = {
 export function ServiceConfiguration({ item }: { item: Offering }) {
   const [save, state] = useConfigureProServiceMutation();
   const [message, setMessage] = useState("");
+  const config = item.terms?.documentContract;
+  const [dynamic, setDynamic] = useState(!!config);
+  const [terms, setTerms] = useState(item.terms?.text ?? "");
+  const [validated, setValidated] = useState(!!item.terms);
   return (
     <details className={s.serviceRow}>
       <summary>
@@ -37,6 +42,8 @@ export function ServiceConfiguration({ item }: { item: Offering }) {
           setMessage("");
           const data = new FormData(event.currentTarget);
           try {
+            if (dynamic && (!validated || /\[[^\]]*\]/.test(terms)))
+              throw new Error("Complétez les clauses et faites valider cette version avant activation.");
             await save({
               code: item.code,
               body: {
@@ -46,6 +53,7 @@ export function ServiceConfiguration({ item }: { item: Offering }) {
                 termsText: data.get("terms") ?? "",
                 validationReference: data.get("reference") ?? "",
                 custodyCodes: data.getAll("custody"),
+                ...(dynamic && { documentContract: readConfig(data) }),
               },
             }).unwrap();
             setMessage("Configuration enregistrée.");
@@ -72,10 +80,29 @@ export function ServiceConfiguration({ item }: { item: Offering }) {
               version invalide les devis non encore acceptés.
             </p>
             <label className={s.check}>
+              <input type="checkbox" checked={dynamic} onChange={e => { setDynamic(e.target.checked); setValidated(false); }} />
+              Ancien parcours · proposer un contrat personnalisé après le devis
+            </label>
+            {dynamic && <fieldset onChange={() => setValidated(false)}>
+              <legend>BISOTECH GIE · signataire et taux de cette version</legend>
+              <div className={s.form}>
+                <p className={s.hint}>Les prix officiels du devis servent de base. Sans retenue, caution ni garde en garantie. Chaque changement nécessite une nouvelle version validée.</p>
+                {configFields.map(([name, label, max]) => <label key={name}>{label}
+                  <input name={name} required maxLength={max} defaultValue={config?.[name]} />
+                </label>)}
+                <div className={s.columns3}>{rates.map(([name, label]) => <label key={name}>{label} (%)
+                  <input name={name} required inputMode="decimal" defaultValue={config ? String(config[name] / 100) : ''} />
+                </label>)}</div>
+                <button type="button" className={s.secondary + ' ' + s.button} disabled={!!terms.trim()}
+                  onClick={() => { setTerms(contractDraft); setValidated(false); }}>Charger la trame de 17 articles</button>
+                <p className={s.hint}>Videz le texte pour charger la trame. Remplacez les passages entre crochets. Faites vérifier le texte et les montants avant usage.</p>
+              </div>
+            </fieldset>}
+            <label className={s.check}>
               <input
                 type="checkbox"
                 name="legal"
-                defaultChecked={Boolean(item.terms)}
+                checked={validated} onChange={e => setValidated(e.target.checked)}
               />
               Je confirme que ce contrat et la liste des originaux conservables
               ont été validés juridiquement.
@@ -93,7 +120,8 @@ export function ServiceConfiguration({ item }: { item: Offering }) {
               <textarea
                 name="terms"
                 maxLength={20000}
-                defaultValue={item.terms?.text}
+                value={terms} rows={dynamic ? 14 : 5}
+                onChange={e => { setTerms(e.target.value); if (dynamic) setValidated(false); }}
               />
             </label>
             <label>
@@ -104,7 +132,7 @@ export function ServiceConfiguration({ item }: { item: Offering }) {
                 defaultValue={item.terms?.validationReference}
               />
             </label>
-            <fieldset>
+            {!dynamic && <fieldset>
               <legend>Originaux conservables en garantie</legend>
               <div className={s.form}>
                 <p className={s.hint}>
@@ -124,7 +152,7 @@ export function ServiceConfiguration({ item }: { item: Offering }) {
                   </label>
                 ))}
               </div>
-            </fieldset>
+            </fieldset>}
           </>
         ) : (
           <p className={s.notice}>

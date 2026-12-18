@@ -10,7 +10,8 @@ type Props = {
   teams: FieldOrganization[];
   current: FieldOrganization;
   onSelect: (id: string) => void;
-  onCreate: () => void;
+  /** Absent : le compte ne crée pas d'équipe. */
+  onCreate?: () => void;
 };
 
 export function StatusPill({ status }: { status: string }) {
@@ -71,9 +72,9 @@ export default function TeamSwitcher({ teams, current, onSelect, onCreate }: Pro
             })}
             {!list.length && <li className={styles.switcherEmpty}>Aucune équipe ne correspond.</li>}
           </ul>
-          <button type="button" className={styles.switcherCreate} onClick={() => { setOpen(false); onCreate(); }}>
+          {onCreate && <button type="button" className={styles.switcherCreate} onClick={() => { setOpen(false); onCreate(); }}>
             <Plus size={16} />Nouvelle équipe
-          </button>
+          </button>}
         </div>
       )}
     </div>

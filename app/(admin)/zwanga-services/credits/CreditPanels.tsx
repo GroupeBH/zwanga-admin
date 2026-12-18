@@ -45,6 +45,8 @@ import styles from "./credits.module.css";
 import { ContractDialog, statuses as PRO_STATUS } from "./ProDialogs";
 
 export interface ProAccess {
+  refundRead?: boolean;
+  refundWrite?: boolean;
   overview: boolean;
   review: boolean;
   activate: boolean;

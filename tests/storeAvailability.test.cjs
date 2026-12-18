@@ -60,6 +60,9 @@ test('an import never picked up by the server is reported as blocked', () => {
   assert.match(availability.sourceImportMessage(queued, now), /en attente/);
   assert.equal(availability.sourceBadge(stuck, now).label, 'Import bloqué');
   assert.equal(availability.sourceNeedsAction(queued, now), false);
+  assert.equal(availability.sourceBadge(queued, now).label, 'En attente');
+  assert.equal(availability.sourceBadge({ state: 'ready', lastJob: { state: 'running' } }, now).label, 'En cours');
+  assert.equal(availability.sourceBadge({ state: 'ready', lastJob: { state: 'succeeded', processed: 0 } }, now).tone, 'neutral');
   assert.equal(availability.durationLabel(3600000), '1 heure');
   assert.equal(availability.durationLabel(30 * 3600000), '30 heures');
 });

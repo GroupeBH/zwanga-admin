@@ -19,7 +19,7 @@ export function FinanceOtpConfirmation({ intent, code, onCode, disabled }: {
   return <div className={styles.formStack}>
     <p className={styles.helpText}>Un code SMS sur votre numéro administrateur confirme cette opération uniquement.</p>
     <button type="button" className={styles.secondaryButton} disabled={disabled || sending.isLoading} onClick={async () => {
-      if (lock.current) return;
+      if (disabled || sending.isLoading || lock.current) return;
       lock.current = true; setError(''); onCode('');
       const issuedFor = fingerprint;
       try {

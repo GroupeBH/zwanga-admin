@@ -16,6 +16,7 @@ const ROLE_LABELS = {
   admin: "Administrateur",
   super_admin: "Super administrateur",
   marketer: "Marketeur",
+  marketing_manager: "Responsable marketing",
 };
 const STATUS_LABELS = {
   active: "Actif",

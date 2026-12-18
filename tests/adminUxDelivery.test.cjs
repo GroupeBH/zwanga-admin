@@ -20,7 +20,7 @@ test('all store filters and the selected page survive URL sharing and Back navig
   const state = { tab: 'reviews', platform: 'google', from: '2026-11-01', to: '2026-11-10', page: 3, country: 'CD', version: '1.2', rating: '4', search: 'bonjour & merci', response: 'no', reviewStatus: 'draft', metric: 'google.device_installs' };
   assert.deepEqual(workspace.readStoreWorkspace(workspace.storeWorkspaceQuery(state), '2026-10-21', '2026-11-19'), state);
   const reset = workspace.readStoreWorkspace('?tab=forged&platform=forged&page=-1&rating=99&response=forged', '2026-11-01', '2026-11-19');
-  assert.equal(reset.tab, 'monitoring'); assert.equal(reset.platform, ''); assert.equal(reset.page, 1); assert.equal(reset.rating, ''); assert.equal(reset.response, '');
+  assert.equal(reset.tab, 'growth'); assert.equal(reset.platform, ''); assert.equal(reset.page, 1); assert.equal(reset.rating, ''); assert.equal(reset.response, '');
 });
 test('delivery feedback distinguishes an empty audience, partial preparation and actual queued notifications', () => {
   assert.match(delivery.updateDeliveryMessage({ state: 'prepared', queued: 0 }), /Aucune nouvelle notification/);

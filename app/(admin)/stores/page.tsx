@@ -1,8 +1,10 @@
 "use client";
+import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
+import { isAdminRole, isMarketingManager } from "@/lib/features/auth/adminRoles";
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Download, Layers, LayoutDashboard, MessageSquare, RefreshCw, Settings, Smartphone } from "lucide-react";
+import { Activity, Download, Layers, LayoutDashboard, MessageSquare, Settings, Smartphone, TrendingUp } from "lucide-react";
 
 import { createRequestIntent } from "@/lib/features/mobileOperations/mobilePresentation";
 import {
@@ -31,9 +33,11 @@ import { StoreRecordList } from "./StoreVersions";
 import { StoreSyncs } from "./StoreSyncs";
 import { StoreAccess, StoreAlerts, StoreAudit, StoreConfiguration } from "./StoreSettings";
 import { StoreExport } from "./StoreExport";
+import { StoreGrowth } from "./StoreGrowth";
 
 const TABS: Record<string, { label: string; permission: string; hint: string }> = {
-  monitoring: { label: "Synthèse", permission: "store.analytics.read", hint: "Les chiffres clés de la période et l’état des imports." },
+  growth: { label: "Croissance", permission: "store.analytics.read", hint: "Téléchargements, impressions, conversion et avis de chaque store, comparés à la période précédente." },
+  monitoring: { label: "Synthèse technique", permission: "store.analytics.read", hint: "État des connexions et des imports, alertes et journal quotidien des données reçues." },
   overview: { label: "Indicateurs", permission: "store.analytics.read", hint: "Un indicateur à la fois, jour par jour, et la comparaison de deux versions." },
   metrics: { label: "Historique détaillé", permission: "store.analytics.read", hint: "Toutes les valeurs importées, ligne par ligne." },
   reviews: { label: "Avis", permission: "store.reviews.read", hint: "Lire les avis et y répondre après validation." },
@@ -46,15 +50,20 @@ const TABS: Record<string, { label: string; permission: string; hint: string }> 
   access: { label: "Accès de l’équipe", permission: "store.access.manage", hint: "Qui peut voir ou faire quoi dans cet espace." },
   audit: { label: "Journal des actions", permission: "store.audit.read", hint: "Toutes les modifications faites dans cet espace." },
 };
+/** Le marketing d'abord (croissance, avis), puis le détail et la technique. */
 const SECTIONS = [
-  { name: "Tableau de bord", icon: LayoutDashboard, tabs: ["monitoring", "overview", "metrics"] },
+  { name: "Croissance", icon: TrendingUp, tabs: ["growth"] },
   { name: "Avis clients", icon: MessageSquare, tabs: ["reviews"] },
+  { name: "Données détaillées", icon: LayoutDashboard, tabs: ["overview", "metrics"] },
   { name: "Versions et stabilité", icon: Layers, tabs: ["versions", "builds", "vitals"] },
-  { name: "Imports et alertes", icon: RefreshCw, tabs: ["syncs", "alerts"] },
+  { name: "Supervision technique", icon: Activity, tabs: ["monitoring", "syncs", "alerts"] },
   { name: "Réglages", icon: Settings, tabs: ["configuration", "access", "audit"] },
 ] as const;
+/** Le responsable marketing ne voit que l'utile : la croissance et les avis. */
+const MANAGER_TABS = ["growth", "reviews"];
 /** Chaque onglet n'affiche que les filtres qu'il utilise réellement. */
 const FILTERS: Record<string, { period?: string; platform?: boolean; details?: boolean }> = {
+  growth: { period: "Période" },
   monitoring: { period: "Période", platform: true, details: true },
   overview: { period: "Période", platform: true, details: true },
   metrics: { period: "Période", platform: true, details: true },
@@ -73,10 +82,11 @@ const PRESETS = [7, 30, 90];
 const day = (offset = 0) => new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10);
 
 export default function StoresPage() {
+  const {data:profile}=useGetCurrentUserProfileQuery();
   const status = useGetStoreStatusQuery(undefined, { refetchOnMountOrArgChange: true });
   const intent = useRef(createRequestIntent());
   const [hydrated, setHydrated] = useState(false);
-  const [tab, setTab] = useState("monitoring");
+  const [tab, setTab] = useState("growth");
   const [platform, setPlatform] = useState<StorePlatform | "">("");
   const [from, setFrom] = useState(day(29));
   const [to, setTo] = useState(day());
@@ -96,7 +106,8 @@ export default function StoresPage() {
   const permissions = status.data?.permissions ?? [];
   const enabled = !!status.data?.enabled;
   const can = (permission: string) => permissions.includes(permission);
-  const available = Object.keys(TABS).filter((id) => can(TABS[id].permission));
+  const manager = isMarketingManager(profile?.user.role);
+  const available = Object.keys(TABS).filter((id) => can(TABS[id].permission) && (!manager || MANAGER_TABS.includes(id)));
   const current = available.includes(tab) ? tab : available[0];
   const rangeValid = validStoreRange(from, to);
   const filters = FILTERS[current ?? ""] ?? {};
@@ -221,8 +232,8 @@ export default function StoresPage() {
         <div>
           <h1>Stores & Distribution</h1>
           <p className={shared.mutedText}>
-            Téléchargements, avis et versions de Zwanga sur Google Play et l’App Store. Les chiffres viennent des stores
-            eux-mêmes ; rien n’est publié sur les stores depuis cet écran.
+            Téléchargements, impressions, avis et versions de Zwanga sur Google Play et l’App Store. Les chiffres viennent
+            des stores eux-mêmes ; rien n’est publié sur les stores depuis cet écran.
           </p>
         </div>
         <div className={styles.headerActions}>
@@ -232,7 +243,7 @@ export default function StoresPage() {
               Exporter un rapport
             </button>
           ) : null}
-          <Link href="/app-updates" className={shared.secondaryButton}>Annoncer une mise à jour</Link>
+          {isAdminRole(profile?.user.role) && <Link href="/app-updates" className={shared.secondaryButton}>Annoncer une mise à jour</Link>}
           {permissions.some((p) => p.startsWith("mobile.")) ? (
             <Link href="/mobile-operations" className={shared.secondaryButton}>
               <Smartphone size={16} aria-hidden="true" />
@@ -256,7 +267,7 @@ export default function StoresPage() {
         <p role="status" className={styles.info}>Votre compte n’a accès à aucune rubrique Stores. Demandez les autorisations à un administrateur.</p>
       ) : (
         <>
-          {!status.data?.scheduled ? (
+          {!status.data?.scheduled && can("store.sync.read") ? (
             <div className={styles.warning} role="status">
               <span style={{ flex: "1 1 320px" }}>
                 <strong>Les données des stores n’arrivent pas toutes seules.</strong> Les imports automatiques sont arrêtés sur le
@@ -431,9 +442,11 @@ function TabContent(props: {
   importing: boolean;
 }) {
   const { tab, status, permissions, rangeValid, filters, page, setPage, openTab } = props;
-  const periodTabs = ["monitoring", "overview", "metrics", "reviews"];
+  const periodTabs = ["growth", "monitoring", "overview", "metrics", "reviews"];
   if (periodTabs.includes(tab) && !rangeValid) return null;
   switch (tab) {
+    case "growth":
+      return <StoreGrowth period={{ from: filters.from, to: filters.to }} permissions={permissions} openReviews={() => openTab("reviews")} />;
     case "monitoring":
       return <StoreMonitoring filters={filters} status={status} openTab={openTab} />;
     case "overview":

@@ -88,7 +88,11 @@ export function StoreSyncs({ status, permissions, platform, period, page, setPag
         <section className={styles.panel}>
           <div>
             <h2>Importer maintenant</h2>
-            <p className={styles.muted}>Exécuteur configuré : {status.executor === 'bullmq' ? 'worker BullMQ' : 'planificateur API'}. Cette indication ne confirme pas que le processus est en ligne ; consultez la progression des imports.</p>
+            <p className={styles.muted}>{status.executor === 'bullmq'
+              ? 'Les imports sont confiés au worker BullMQ. Le planificateur API est désactivé.'
+              : status.executor === 'api_cron'
+                ? 'Le planificateur API est actif. Un worker BullMQ peut aussi traiter les imports.'
+                : 'Configuration de l’exécuteur indisponible.'} L’historique précise le dernier exécuteur connu pour chaque import.</p>
             <p className={styles.muted}>
               {status.scheduled
                 ? "Les imports automatiques tournent en continu. Lancez-en un pour avoir tout de suite les derniers chiffres"
@@ -204,9 +208,12 @@ export function StoreSyncs({ status, permissions, platform, period, page, setPag
                         <td>
                           {SYNC_TASK[job.task]?.label ?? STORE_TASK_LABEL[job.task] ?? job.task}
                           <span className={styles.cellSub}>{STORE_PLATFORM_LABEL[job.platform]}</span>
+                          {job.execution && <span className={styles.cellSub}>
+                            {job.execution.executor === "bullmq" ? "Worker BullMQ" : "Planificateur API"}
+                          </span>}
                         </td>
                         <td>
-                          <StatusBadge tone={jobTone(job.state)} running={RUNNING.includes(job.state)}>{stateLabel(job.state)}</StatusBadge>
+                          <StatusBadge tone={jobTone(job.state)} running={RUNNING.includes(job.state)}>{job.state === "failed" && job.errorCode === "STORE_PARTIAL_IMPORT" ? "Import incomplet" : stateLabel(job.state)}</StatusBadge>
                         </td>
                         <td>
                           {job.processed.toLocaleString("fr-FR")} élément{job.processed > 1 ? "s" : ""}
@@ -216,7 +223,22 @@ export function StoreSyncs({ status, permissions, platform, period, page, setPag
                           {relativeTime(job.createdAt)}
                           <span className={styles.cellSub}>{formatDateTime(job.createdAt)}</span>
                         </td>
-                        <td>{job.errorCode ? storeIssueMessage(job.errorCode) : <span className={styles.muted}>—</span>}</td>
+                        <td>
+                          {job.execution?.issues.length ? (
+                            <details>
+                              <summary>Voir les sources en échec ({job.execution.issues.length})</summary>
+                              <ul>
+                                {job.execution.issues.map(({ source, code }, index) => (
+                                  <li key={index}>
+                                    <strong>{source}</strong>
+                                    <span className={styles.cellSub}>{storeIssueMessage(code)}</span>
+                                    <code>{code}</code>
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          ) : job.errorCode ? storeIssueMessage(job.errorCode) : <span className={styles.muted}>—</span>}
+                        </td>
                         <td>
                           {retryable ? (
                             <button type="button" className={shared.secondaryButton} disabled={retrying.isLoading} onClick={() => void relaunch(job.id)}>

@@ -33,13 +33,16 @@ function ReviewDialog({ organizationId, request, status, onClose }: { organizati
   </Dialog>;
 }
 
-export default function RequestsPanel({ organizationId, requestId }: { organizationId?: string; requestId?: string }) {
+/** `readOnly` : le responsable marketing suit les demandes ; un administrateur les tranche. */
+export default function RequestsPanel({ organizationId, requestId, readOnly = false }: { organizationId?: string; requestId?: string; readOnly?: boolean }) {
   const [status, setStatus] = useState('PENDING'), [kind, setKind] = useState(organizationId ? '' : 'REFERRAL_CLAIM'), [page, setPage] = useState(1);
   const [decision, setDecision] = useState<{ request: FieldRequest; status: 'APPROVED' | 'REJECTED' } | null>(null);
   const [card, setCard] = useState<FieldRequest | null>(null);
   const { currentData, error, isFetching, refetch } = useGetFieldRequestsQuery({ organizationId, requestId, status: requestId ? undefined : status || undefined, kind: requestId ? undefined : kind || undefined, page }, { pollingInterval: 30_000, skipPollingIfUnfocused: true, refetchOnFocus: true });
   return <div className={styles.panelBody}>
-    {organizationId && <h3>Demandes des agents</h3>}<p className={shared.mutedText}>Examinez les corrections de carte et les filleuls réclamés. Chaque décision est conservée avec votre réponse.</p>
+    {organizationId && <h3>Demandes des agents</h3>}<p className={shared.mutedText}>{readOnly
+      ? 'Suivez les corrections de carte et les filleuls réclamés par les agents. Un administrateur les accepte ou les refuse : un rattachement ouvre des commissions.'
+      : 'Examinez les corrections de carte et les filleuls réclamés. Chaque décision est conservée avec votre réponse.'}</p>
     {typeof currentData?.pendingCount === 'number' && <p><strong>{currentData.pendingCount} demande(s) en attente dans toutes les équipes</strong></p>}
     {requestId && <a className={shared.textLink} href="/demandes-agents">Voir toutes les demandes →</a>}
     {!requestId && <div className={formStyles.actions}>
@@ -56,7 +59,7 @@ export default function RequestsPanel({ organizationId, requestId }: { organizat
       {request.reviewNote && <p><strong>Réponse :</strong> {request.reviewNote}<br /><small>{request.reviewerName || "Admin"} · {request.reviewedAt && new Date(request.reviewedAt).toLocaleString("fr-FR", { timeZone: "Africa/Kinshasa" })}</small></p>}
       <div className={formStyles.actions}>
         {request.kind === 'CARD_CHANGE' && <button type="button" className={shared.secondaryButton} onClick={() => setCard(request)}>Ouvrir la carte</button>}
-        {request.status === 'PENDING' ? <>
+        {request.status === 'PENDING' && readOnly ? <span className={shared.mutedText}>En attente d’un administrateur</span> : request.status === 'PENDING' ? <>
           <button type="button" className={shared.primaryButton} onClick={() => setDecision({ request, status: 'APPROVED' })}>{request.kind === 'CARD_CHANGE' ? 'Marquer comme traitée' : 'Accepter le rattachement'}</button>
           <button type="button" className={shared.secondaryButton} onClick={() => setDecision({ request, status: 'REJECTED' })}>Refuser</button>
         </> : <strong>{request.status === 'REJECTED' ? 'Refusée' : request.kind === 'CARD_CHANGE' ? 'Traitée' : 'Rattaché'}</strong>}
@@ -64,6 +67,6 @@ export default function RequestsPanel({ organizationId, requestId }: { organizat
     </article>)}
     {(page > 1 || currentData?.hasMore) && <div className={formStyles.actions}><button type="button" className={shared.secondaryButton} disabled={page === 1 || isFetching} onClick={() => setPage(page - 1)}>Précédent</button><span>Page {page}</span><button type="button" className={shared.secondaryButton} disabled={!currentData?.hasMore || isFetching} onClick={() => setPage(page + 1)}>Suivant</button></div>}
     {decision && <ReviewDialog organizationId={organizationId ?? decision.request.organizationId} {...decision} onClose={() => setDecision(null)} />}
-    {card && <CardEditorDialog organizationId={organizationId ?? card.organizationId} agentId={card.agentId} name={card.agentName} onClose={() => setCard(null)} />}
+    {card && <CardEditorDialog organizationId={organizationId ?? card.organizationId} agentId={card.agentId} name={card.agentName} readOnly={readOnly} onClose={() => setCard(null)} />}
   </div>;
 }

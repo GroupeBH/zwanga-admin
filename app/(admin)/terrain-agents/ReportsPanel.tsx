@@ -13,7 +13,8 @@ import { FIELD_LABEL, VERSION_FIELDS, changedFields, contactsLabel, fieldValue, 
 
 type Filter = "all" | "modified";
 
-export default function ReportsPanel({ organizationId, members }: { organizationId: string; members: FieldAgent[] }) {
+/** `history` faux (responsable marketing) : rapports et PDF, sans l'historique des versions. */
+export default function ReportsPanel({ organizationId, members, history = true }: { organizationId: string; members: FieldAgent[]; history?: boolean }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
@@ -62,13 +63,13 @@ export default function ReportsPanel({ organizationId, members }: { organization
       </button>)}
     </div>
     {items.length > 0 && <ul className={styles.reportsList}>
-      {items.map((report) => <ReportItem key={report.id} organizationId={organizationId} report={report} author={report.agentName ?? names.get(report.agentId) ?? "Agent indisponible"} />)}
+      {items.map((report) => <ReportItem key={report.id} organizationId={organizationId} report={report} history={history} author={report.agentName ?? names.get(report.agentId) ?? "Agent indisponible"} />)}
     </ul>}
     {!invalidRange && <Pagination page={page} limit={25} total={data?.total ?? null} pageCount={items.length} onChange={setPage} disabled={isFetching} noun="rapports" />}
   </div>;
 }
 
-function ReportItem({ organizationId, report, author }: { organizationId: string; report: FieldDailyReport; author: string }) {
+function ReportItem({ organizationId, report, author, history }: { organizationId: string; report: FieldDailyReport; author: string; history: boolean }) {
   const [open, setOpen] = useState(false);
   const versions = versionCount(report);
   const modification = modificationLabel(versions);
@@ -87,7 +88,7 @@ function ReportItem({ organizationId, report, author }: { organizationId: string
     {report.obstacles && <p className={styles.reportObstacles}><strong>Difficultés :</strong> {report.obstacles}</p>}
     <div className={styles.reportFooter}>
       <span className={styles.reportStamp}>{sent}{lastChange}</span>
-      {versions > 1 && <button type="button" className={shared.secondaryButton} aria-expanded={open} aria-controls={historyId} onClick={() => setOpen(!open)}>
+      {versions > 1 && history && <button type="button" className={shared.secondaryButton} aria-expanded={open} aria-controls={historyId} onClick={() => setOpen(!open)}>
         <History size={16} aria-hidden />{open ? "Masquer l’historique" : `Historique · ${versions} versions`}{open ? <ChevronUp size={16} aria-hidden /> : <ChevronDown size={16} aria-hidden />}
       </button>}
       <DownloadReport organizationId={organizationId} reportId={report.id} />

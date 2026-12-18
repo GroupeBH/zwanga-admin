@@ -1,4 +1,7 @@
 "use client";
+import { canAccessMarketing, isMarketingManager } from "@/lib/features/auth/adminRoles";
+import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
+import { TargetFields } from "../marketing/TargetFields";
 
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw, Users } from "lucide-react";
@@ -63,6 +66,9 @@ export function AudienceBuilder({
   disabled?: boolean;
   onEstimate: (estimate: SmsAudienceEstimate | null) => void;
 }) {
+  const {data:profile}=useGetCurrentUserProfileQuery();
+  const manager=isMarketingManager(profile?.user.role);
+  const showSegments=canAccessMarketing(profile?.user.role);
   const [estimate, { data, error, isLoading, reset }] = useEstimateSmsAudienceMutation();
   const [listText, setListText] = useState(() => audience.phones?.join("\n") ?? "");
   const phonesKey = JSON.stringify(audience.phones ?? null);
@@ -74,7 +80,7 @@ export function AudienceBuilder({
     appliedPhonesKey.current = phonesKey;
     if (audience.phones) setListText(audience.phones.join("\n"));
   }, [phonesKey, audience.phones]);
-  const mode = audience.phones ? "list" : "criteria";
+  const mode = !manager && audience.phones ? "list" : "criteria";
   const parsed = parsePhoneList(listText);
   const activity = audience.inactiveForDays ? "inactive" : audience.activeWithinDays ? "active" : "any";
   const set = (patch: Partial<SmsAudience>) => {
@@ -87,17 +93,23 @@ export function AudienceBuilder({
   // Le compte suit l'audience et le message (le coût dépend des prénoms) ;
   // une seconde de pause évite un calcul par frappe.
   const key = JSON.stringify({ audience, message });
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
+    let active = true;
+    reset();
     report.current(null);
     const timer = setTimeout(() => {
       estimate({ audience, message })
         .unwrap()
-        .then((result) => report.current(result))
-        .catch(() => report.current(null));
+        .then((result) => { if (active) report.current(result); })
+        .catch(() => { if (active) report.current(null); });
     }, 1000);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, retry]);
 
   const current = data && !isLoading ? data : null;
   const excluded = current
@@ -106,15 +118,28 @@ export function AudienceBuilder({
 
   return (
     <div className={styles.audience}>
-      <div className={styles.modes} role="radiogroup" aria-label="Façon de choisir les destinataires">
+      {!manager && <div className={styles.modes} role="radiogroup" aria-label="Façon de choisir les destinataires">
         <button type="button" role="radio" aria-checked={mode === "criteria"} className={styles.chip} disabled={disabled} onClick={() => set({ phones: null })}>
           Selon des critères
         </button>
-        <button type="button" role="radio" aria-checked={mode === "list"} className={styles.chip} disabled={disabled} onClick={() => set({ phones: parsed.valid })}>
+        <button type="button" role="radio" aria-checked={mode === "list"} className={styles.chip} disabled={disabled} onClick={() => set({ phones: parsed.valid,segment:undefined,zoneId:undefined,controlPercent:undefined,experimentId:undefined })}>
           Liste de numéros
         </button>
-      </div>
+      </div>}
 
+      {mode==="criteria" && showSegments && <>
+        <TargetFields value={audience} change={set} disabled={disabled}/>
+        <label className={shared.filterField}>
+          <span className={shared.filterLabel}>Groupe témoin sans SMS</span>
+          <select value={audience.controlPercent??0} disabled={disabled} onChange={event=>{
+            const percent=Number(event.target.value);
+            set({controlPercent:percent||undefined,experimentId:percent?audience.experimentId??crypto.randomUUID():undefined});
+          }}>
+            <option value={0}>Sans groupe témoin</option>
+            {Array.from({length:50},(_,i)=><option key={i} value={i+1}>{i+1} %</option>)}
+          </select>
+        </label>
+      </>}
       {mode === "criteria" ? (
         <div className={styles.criteria}>
           <fieldset className={styles.fieldset}>
@@ -209,7 +234,7 @@ export function AudienceBuilder({
               ) : null}
             </div>
             <label className={shared.checkboxRow}>
-              <input type="checkbox" checked={audience.phoneVerifiedOnly} disabled={disabled} onChange={(event) => set({ phoneVerifiedOnly: event.target.checked })} />
+              <input type="checkbox" checked={audience.phoneVerifiedOnly} disabled={disabled || manager} onChange={(event) => set({ phoneVerifiedOnly: event.target.checked })} />
               <span>Seulement les numéros vérifiés par code SMS (recommandé : évite de payer des SMS vers des numéros faux)</span>
             </label>
           </fieldset>
@@ -246,6 +271,7 @@ export function AudienceBuilder({
             {current ? (
               <>
                 <strong>{current.recipients.toLocaleString("fr-FR")}</strong> destinataire{current.recipients > 1 ? "s" : ""}
+                {current.controlRecipients!=null && <span> · {current.controlRecipients} comptes témoins sans SMS</span>}
                 {current.segments ? <span className={styles.muted}> · {costLabel(current.segments, current.credits)}</span> : null}
               </>
             ) : isLoading ? (
@@ -279,7 +305,7 @@ export function AudienceBuilder({
           ) : null}
         </div>
         {error ? (
-          <button type="button" className={shared.secondaryButton} onClick={() => { reset(); estimate({ audience, message }).unwrap().then(report.current).catch(() => report.current(null)); }}>
+          <button type="button" className={shared.secondaryButton} onClick={() => setRetry(value => value + 1)}>
             <RefreshCw size={14} aria-hidden="true" /> Recalculer
           </button>
         ) : null}

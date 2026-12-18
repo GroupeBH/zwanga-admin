@@ -17,7 +17,7 @@ import {
 import { createRequestIntent, stateLabel } from "@/lib/features/mobileOperations/mobilePresentation";
 import { CAPABILITY_LABEL, integrationAccessState } from "@/lib/features/stores/storeAvailability";
 import { storeIssueMessage } from "@/lib/features/stores/storeWorkspace";
-import { STORE_PLATFORM_LABEL, STORE_TASK_LABEL } from "@/lib/features/stores/storeMonitoring";
+import { alertSeverity, STORE_PLATFORM_LABEL, STORE_TASK_LABEL } from "@/lib/features/stores/storeMonitoring";
 import {
   ALERT_SEVERITY_LABEL,
   ALERT_TYPES,
@@ -546,7 +546,7 @@ export function StoreAlerts({ permissions }: { permissions: string[] }) {
                   <span className={styles.cellSub}>{STORE_PLATFORM_LABEL[alert.platform]}</span>
                 </div>
                 <p>{storeIssueMessage(alert.code)}</p>
-                <StatusBadge tone={SEVERITY_TONE[alert.severity] ?? "neutral"}>{ALERT_SEVERITY_LABEL[alert.severity] ?? alert.severity}</StatusBadge>
+                <StatusBadge tone={SEVERITY_TONE[alertSeverity(alert.severity)] ?? "neutral"}>{ALERT_SEVERITY_LABEL[alertSeverity(alert.severity)] ?? alert.severity}</StatusBadge>
               </li>
             ))}
           </ul>

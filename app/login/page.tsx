@@ -1,12 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 
 import { useLoginWithPhoneMutation } from "@/lib/features/auth/authApi";
+import { consumePasswordChangeNotice } from "@/lib/features/auth/passwordChange";
+import { baseApi } from "@/lib/features/api/baseApi";
 import { setAuthenticated } from "@/lib/features/auth/authSlice";
-import { isBackOfficeRole } from "@/lib/features/auth/adminRoles";
+import { backOfficeHome, isBackOfficeRole } from "@/lib/features/auth/adminRoles";
 import { useAppDispatch } from "@/lib/hooks";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
 import { beginNavigation } from "@/app/components/navigation/NavigationLoader";
@@ -25,9 +27,15 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [login, { isLoading }] = useLoginWithPhoneMutation();
+  const [passwordChanged, setPasswordChanged] = useState(false);
+
+  useEffect(() => {
+    if (consumePasswordChangeNotice()) setPasswordChanged(true);
+  }, []);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    setPasswordChanged(false);
     setError(null);
 
     try {
@@ -56,9 +64,10 @@ export default function LoginPage() {
         return;
       }
 
+      dispatch(baseApi.util.resetApiState());
       setAuthTokens(response.accessToken, response.refreshToken);
       dispatch(setAuthenticated(true));
-      const destination = response.passwordChangeRequired ? "/settings" : "/dashboard";
+      const destination = response.passwordChangeRequired || profilePayload.user.passwordChangeRequired ? "/settings" : backOfficeHome(profilePayload.user.role);
       beginNavigation(destination);
       router.push(destination);
     } catch (err) {
@@ -74,6 +83,12 @@ export default function LoginPage() {
         <span>ZWANGA · Espace partenaires</span>
         <h1>Accès réservé</h1>
         <p>Interface réservée aux partenaires et administrateurs du système Zwanga.</p>
+
+        {passwordChanged && (
+          <p className={styles.success} role="status">
+            Mot de passe modifié. Reconnectez-vous avec votre nouveau mot de passe.
+          </p>
+        )}
 
         <form className={styles.form} onSubmit={handleSubmit}>
           <input

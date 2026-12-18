@@ -18,6 +18,8 @@ type Props = {
   loading: boolean;
   error: unknown;
   period: string;
+  /** Faux pour le responsable marketing : ni ajout ni retrait d'agent. */
+  canAdminister: boolean;
   onAdd: () => void;
   onEditTargets: () => void;
 };
@@ -28,7 +30,7 @@ const FILTERS: { value: RoleFilter; label: string }[] = [
   { value: "FIELD_SUPERVISOR", label: "Superviseurs" },
 ];
 
-export default function MembersPanel({ team, teamActive, members, loading, error, period, onAdd, onEditTargets }: Props) {
+export default function MembersPanel({ team, teamActive, members, loading, error, period, canAdminister, onAdd, onEditTargets }: Props) {
   const [query, setQuery] = useState("");
   const [role, setRole] = useState<RoleFilter>("all");
   const [removingId, setRemovingId] = useState("");
@@ -68,8 +70,10 @@ export default function MembersPanel({ team, teamActive, members, loading, error
       <div className={styles.empty}>
         <span className={styles.emptyIcon}><UserPlus size={24} /></span>
         <h3>Aucun agent dans cette équipe</h3>
-        <p className={shared.mutedText}>Ajoutez un utilisateur Zwanga existant ou créez-lui un compte. Il se connectera au portail partenaire avec son téléphone et son PIN.</p>
-        {teamActive && <button type="button" className={shared.primaryButton} onClick={onAdd}><UserPlus size={16} />Ajouter un premier agent</button>}
+        <p className={shared.mutedText}>{canAdminister
+          ? "Ajoutez un utilisateur Zwanga existant ou créez-lui un compte. Il se connectera au portail partenaire avec son téléphone et son PIN."
+          : "Un administrateur ajoute les agents à l’équipe. Ils apparaîtront ici avec leurs objectifs."}</p>
+        {teamActive && canAdminister && <button type="button" className={shared.primaryButton} onClick={onAdd}><UserPlus size={16} />Ajouter un premier agent</button>}
       </div>
     );
   }
@@ -120,7 +124,7 @@ export default function MembersPanel({ team, teamActive, members, loading, error
                           : <span className={styles.mutedCell}>Non défini</span>}
                   </td>
                   <td className={styles.alignRight}>
-                    {isField && (
+                    {isField && canAdminister && (
                       <button type="button" className={styles.ghostDanger} disabled={removingId === member.userId} onClick={() => remove(member)} aria-label={`Retirer ${member.name} de l'équipe`}>
                         <Trash2 size={15} /><span>{removingId === member.userId ? "Retrait…" : "Retirer"}</span>
                       </button>

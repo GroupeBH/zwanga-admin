@@ -79,7 +79,7 @@ type TabId = (typeof TABS)[number]["id"];
 
 const isTab = (value: string): value is TabId => TABS.some((tab) => tab.id === value);
 
-const STAFF_ROLES = new Set<User["role"]>(["admin", "super_admin", "marketer"]);
+const STAFF_ROLES = new Set<User["role"]>(["admin", "super_admin", "marketer", "marketing_manager"]);
 
 export default function UserDetailsPage({ userId }: { userId: string }) {
   const [rawTab, setRawTab] = useUrlState<string>("onglet", "apercu");

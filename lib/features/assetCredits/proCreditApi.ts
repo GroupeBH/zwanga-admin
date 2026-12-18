@@ -117,7 +117,7 @@ const api = baseApi
   .injectEndpoints({
     endpoints: (b) => ({
       getProAccess: b.query<
-        { overview: boolean; review: boolean; activate: boolean },
+        { overview: boolean; review: boolean; activate: boolean; refundRead?: boolean; refundWrite?: boolean },
         void
       >({ query: () => "/zwanga-pro/admin/access", keepUnusedDataFor: 0 }),
       getProOverview: b.query<ProOverview, void>({

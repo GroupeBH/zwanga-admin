@@ -1,3 +1,4 @@
+import type { Target } from "../marketing/marketing";
 import { baseApi } from "../api/baseApi";
 import type { SmsPlaceholder } from "./smsText";
 
@@ -43,7 +44,9 @@ export type SmsTripsFilter = "any" | "none" | "atLeastOne";
 export type SmsProFilter = "any" | "active" | "none";
 export type SmsKycFilter = "any" | "approved" | "pending";
 
-export interface SmsAudience {
+export interface SmsAudience extends Target {
+  controlPercent?: number;
+  experimentId?: string;
   /** Vide : passagers et conducteurs. Les comptes d'équipe ne sont jamais ciblés. */
   roles: SmsRole[];
   /** N'écrire qu'aux numéros confirmés par OTP (par défaut). */
@@ -63,6 +66,7 @@ export interface SmsAudience {
 }
 
 export interface SmsAudienceEstimate {
+  controlRecipients?: number;
   recipients: number;
   /** Personnes écartées et pourquoi : rien n'est envoyé à ces numéros. */
   excluded: {
@@ -108,6 +112,8 @@ export interface SmsCampaign {
   message: string;
   audience: SmsAudience;
   status: SmsCampaignStatus;
+  kind?: "field" | "admin";
+  pauseReason?: string | null;
   scheduledAt: string | null;
   startedAt: string | null;
   completedAt: string | null;
@@ -181,35 +187,35 @@ export const smsMarketingApi = baseApi.injectEndpoints({
     }),
     createSmsCampaign: builder.mutation<SmsCampaign, SmsCampaignDraft & { requestId: string }>({
       query: (body) => ({ url: `${prefix}/campaigns`, method: "POST", body }),
-      invalidatesTags: ["SmsMarketing"],
+      invalidatesTags: ["SmsMarketing", {type:"Marketing", id:"budget"}],
     }),
     updateSmsCampaign: builder.mutation<SmsCampaign, SmsCampaignDraft & { id: string; revision: number }>({
       query: ({ id, ...body }) => ({ url: campaignPath(id), method: "PUT", body }),
-      invalidatesTags: ["SmsMarketing"],
+      invalidatesTags: ["SmsMarketing", {type:"Marketing", id:"budget"}],
     }),
     testSmsCampaign: builder.mutation<SmsCampaign, { id: string; revision: number; requestId: string }>({
       query: ({ id, ...body }) => ({ url: `${campaignPath(id)}/test`, method: "POST", body }),
-      invalidatesTags: ["SmsMarketing"],
+      invalidatesTags: ["SmsMarketing", {type:"Marketing", id:"budget"}],
     }),
     launchSmsCampaign: builder.mutation<
       SmsCampaign,
       { id: string; revision: number; requestId: string; scheduledAt: string | null; expectedRecipients: number }
     >({
       query: ({ id, ...body }) => ({ url: `${campaignPath(id)}/launch`, method: "POST", body, timeout: 60_000 }),
-      invalidatesTags: ["SmsMarketing"],
+      invalidatesTags: ["SmsMarketing", {type:"Marketing", id:"budget"}],
     }),
     /** Relance une campagne mise en pause par le serveur (crédit épuisé, fournisseur indisponible). */
     resumeSmsCampaign: builder.mutation<SmsCampaign, { id: string; revision: number }>({
       query: ({ id, ...body }) => ({ url: `${campaignPath(id)}/resume`, method: "POST", body }),
-      invalidatesTags: ["SmsMarketing"],
+      invalidatesTags: ["SmsMarketing", {type:"Marketing", id:"budget"}],
     }),
     cancelSmsCampaign: builder.mutation<SmsCampaign, { id: string; revision: number }>({
       query: ({ id, ...body }) => ({ url: `${campaignPath(id)}/cancel`, method: "POST", body }),
-      invalidatesTags: ["SmsMarketing"],
+      invalidatesTags: ["SmsMarketing", {type:"Marketing", id:"budget"}],
     }),
     duplicateSmsCampaign: builder.mutation<SmsCampaign, { id: string; requestId: string }>({
       query: ({ id, ...body }) => ({ url: `${campaignPath(id)}/duplicate`, method: "POST", body }),
-      invalidatesTags: ["SmsMarketing"],
+      invalidatesTags: ["SmsMarketing", {type:"Marketing", id:"budget"}],
     }),
     getSmsRecipients: builder.query<Paged<SmsRecipient>, { id: string; page: number; limit: number; status?: SmsRecipient["status"] }>({
       query: ({ id, ...params }) => ({ url: `${campaignPath(id)}/recipients`, params }),
@@ -221,11 +227,11 @@ export const smsMarketingApi = baseApi.injectEndpoints({
     }),
     addSmsOptOut: builder.mutation<SmsOptOut, { phone: string; reason: string; source: "team" | "support" }>({
       query: (body) => ({ url: `${prefix}/opt-outs`, method: "POST", body }),
-      invalidatesTags: ["SmsMarketing"],
+      invalidatesTags: ["SmsMarketing", {type:"Marketing", id:"budget"}],
     }),
     removeSmsOptOut: builder.mutation<void, { id: string; reason: string }>({
       query: ({ id, ...body }) => ({ url: `${prefix}/opt-outs/${encodeURIComponent(id)}`, method: "DELETE", body }),
-      invalidatesTags: ["SmsMarketing"],
+      invalidatesTags: ["SmsMarketing", {type:"Marketing", id:"budget"}],
     }),
   }),
   overrideExisting: false,

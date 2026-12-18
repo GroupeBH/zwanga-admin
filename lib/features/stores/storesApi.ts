@@ -80,6 +80,10 @@ export interface StoreJob {
   state: string;
   attempts: number;
   processed: number;
+  execution?: {
+    executor: "api_cron" | "bullmq";
+    issues: { source: string; code: string }[];
+  } | null;
   errorCode: string | null;
   createdAt: string;
   completedAt: string | null;
@@ -174,6 +178,51 @@ export interface StoreDownloads {
     daily: { date: string; value: string | null; importedAt: string | null }[];
   }[];
 }
+/** Vue croissance : chiffres utiles par store, jamais additionnés entre Google et Apple. */
+export interface StoreGrowthMetric {
+  metric: string;
+  label: string;
+  kind: "flow" | "level";
+  description: string;
+  current: number | null;
+  previous: number | null;
+  observedDays: number;
+  previousObservedDays: number;
+  expectedDays: number;
+  latest: { date: string; value: number } | null;
+  daily: { date: string; value: number | null }[];
+}
+export interface StoreGrowthPlatform {
+  platform: StorePlatform;
+  configured: boolean;
+  dataThrough: string | null;
+  lastImport: { reports: string | null; reviews: string | null };
+  metrics: StoreGrowthMetric[];
+  rates: { id: string; label: string; description: string; current: number | null; previous: number | null }[];
+  /** Cinq premiers pays de l'indicateur principal (installations Android, premiers téléchargements iOS). */
+  countries: { country: string | null; value: number }[];
+  reviews: {
+    count: number;
+    unanswered: number;
+    average: number | null;
+    previousCount: number;
+    previousAverage: number | null;
+    ratings: Record<"1" | "2" | "3" | "4" | "5", number>;
+    overall: { count: number; average: number | null };
+  };
+}
+export interface StoreGrowth {
+  from: string;
+  to: string;
+  previousFrom: string;
+  previousTo: string;
+  days: number;
+  generatedAt: string;
+  comparableAcrossStores: false;
+  platforms: StoreGrowthPlatform[];
+  registrations: { current: number; previous: number };
+  notes: string[];
+}
 export interface StoreAlert {
   id: string;
   platform: StorePlatform;
@@ -205,6 +254,10 @@ export const storesApi = baseApi.injectEndpoints({
     }),
     getStoreDownloads: builder.query<StoreDownloads, Params>({
       query: (params) => ({ url: prefix + "/analytics/downloads", params }),
+      providesTags: ["StoreManagement"],
+    }),
+    getStoreGrowth: builder.query<StoreGrowth, { from: string; to: string }>({
+      query: (params) => ({ url: prefix + "/analytics/growth", params }),
       providesTags: ["StoreManagement"],
     }),
     getStoreCountries: builder.query<{ items: { platform: StorePlatform; metric: string; country: string | null; value: string }[]; hasMore: boolean; from: string; to: string }, Params>({
@@ -353,6 +406,7 @@ export const {
   useGetStoreDiagnosticsQuery,
   useGetStoreDashboardQuery,
   useGetStoreDownloadsQuery,
+  useGetStoreGrowthQuery,
   useGetStoreRecordsQuery,
   useGetStoreMetricsQuery,
   useGetStoreMetricCatalogQuery,

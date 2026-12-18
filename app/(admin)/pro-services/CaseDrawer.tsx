@@ -16,8 +16,14 @@ export function CaseDrawer({ id, row, catalogue, onClose }: {
   catalogue?: Offering[];
   onClose: () => void;
 }) {
-  const detail = useProCaseQuery(id);
-  const item = detail.currentData;
+  const detail = useProCaseQuery(id, {
+    refetchOnMountOrArgChange: true,
+    refetchOnFocus: true,
+    refetchOnReconnect: true,
+    pollingInterval: 30000,
+    skipPollingIfUnfocused: true,
+  });
+  const item = detail.isError ? undefined : detail.currentData;
   const ref = useRef<HTMLElement>(null);
   useDialogFocus(true, ref, onClose);
 
@@ -49,7 +55,9 @@ export function CaseDrawer({ id, row, catalogue, onClose }: {
               <h2 id="pro-case-title">{head?.fullName ?? "Dossier"}</h2>
               {head && (
                 <span className={statusBadge(head.status)}>
-                  {labels[head.status] ?? head.status}
+                  {(head.appointmentState || item?.quote?.intake) && head.status === 'quoted' ? 'Contrat signé' :
+                    (head.appointmentState || item?.quote?.intake) && head.status === 'accepted' ? 'Contrat entériné' :
+                      labels[head.status] ?? head.status}
                 </span>
               )}
             </div>
@@ -60,6 +68,11 @@ export function CaseDrawer({ id, row, catalogue, onClose }: {
               </p>
             )}
           </div>
+          {!detail.isError && (
+            <button type="button" className={s.button} disabled={detail.isFetching} onClick={() => detail.refetch()}>
+              Actualiser
+            </button>
+          )}
           <button
             type="button"
             className={s.iconButton}

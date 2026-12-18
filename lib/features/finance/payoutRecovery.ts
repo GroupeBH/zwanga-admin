@@ -66,6 +66,8 @@ export interface ReferralWithdrawalDetail extends ReferralWithdrawal {
 }
 
 export interface ResolveNotPaidPayload {
+  // Required for driver recovery; the referral release route has its own contract.
+  otpCode?: string;
   expectedReference: string;
   reason: string;
   evidenceReference: string;

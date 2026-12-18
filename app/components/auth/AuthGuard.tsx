@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 
 import { setAuthenticated, setLoading } from "@/lib/features/auth/authSlice";
-import { isBackOfficeRole, isMarketerRole } from "@/lib/features/auth/adminRoles";
+import { allowsWorkspace, backOfficeHome, isBackOfficeRole } from "@/lib/features/auth/adminRoles";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
 import { useAppDispatch, useAppSelector } from "@/lib/hooks";
 import { getApiErrorStatus } from "@/lib/utils/apiErrors";
@@ -27,9 +27,6 @@ const PUBLIC_ROUTES = [
 ];
 
 const PUBLIC_ROUTE_PREFIXES = ["/track/", "/payments/return/", "/subscriptions/payment/"];
-
-// These workspaces additionally enforce the per-feature permissions returned by NestJS.
-const MARKETER_ROUTES = new Set(["/dashboard", "/settings", "/profile", "/stores", "/mobile-operations"]);
 
 export const AuthGuard = ({ children }: AuthGuardProps) => {
   const router = useRouter();
@@ -95,18 +92,8 @@ export const AuthGuard = ({ children }: AuthGuardProps) => {
       return;
     }
 
-    if (
-      isMarketerRole(profile?.user.role) &&
-      !isLoginPage &&
-      !MARKETER_ROUTES.has(pathname)
-    ) {
-      beginNavigation("/dashboard");
-      router.push("/dashboard");
-      return;
-    }
-
-    if (isLoginPage) {
-      const destination = profile?.user.passwordChangeRequired ? "/settings" : "/dashboard";
+    if (isLoginPage || !allowsWorkspace(profile.user.role, pathname)) {
+      const destination = backOfficeHome(profile.user.role);
       beginNavigation(destination);
       router.push(destination);
     }
@@ -154,6 +141,10 @@ export const AuthGuard = ({ children }: AuthGuardProps) => {
   if (isLoginPage) {
     return <>{children}</>;
   }
+
+  // Do not mount a restricted page (or run its queries) during a redirect.
+  if ((profile?.user.passwordChangeRequired && !isSettingsPage) ||
+      !allowsWorkspace(profile?.user.role, pathname)) return null;
 
   if (isAuthenticated) {
     return <>{children}</>;

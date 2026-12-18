@@ -1,6 +1,16 @@
 import { baseApi } from "../api/baseApi";
 import type { CaseRow, Offering, ServiceCase } from "./types";
 import type { DocumentPackCatalogue, DocumentPackConfig } from './documentPacks';
+type CaseFilters = {
+  cursor?: string;
+  status?: string;
+  search?: string;
+  documentCode?: string;
+  from?: string;
+  toExclusive?: string;
+};
+type CasesPage = { items: CaseRow[]; nextCursor: string | null };
+const casesPage = (params: CaseFilters) => ({ url: "/pro-services/admin/cases", params });
 export const proServicesApi = baseApi.injectEndpoints({
   endpoints: (builder) => ({
     documentPacks: builder.query<DocumentPackCatalogue, void>({
@@ -18,21 +28,15 @@ export const proServicesApi = baseApi.injectEndpoints({
       query: () => "/pro-services/admin/catalogue",
       providesTags: ["ProServices"],
     }),
-    proCases: builder.query<
-      { items: CaseRow[]; nextCursor: string | null },
-      {
-        cursor?: string;
-        status?: string;
-        search?: string;
-        documentCode?: string;
-        from?: string;
-        to?: string;
-      }
-    >({
-      query: (params) => ({ url: "/pro-services/admin/cases", params }),
+    proCases: builder.query<CasesPage, CaseFilters>({
+      query: casesPage,
       providesTags: ["ProServices"],
     }),
+    // Lecture ponctuelle sans conserver toutes les pages dans le cache de la liste.
+    exportCasesPage: builder.mutation<CasesPage, CaseFilters>({ query: casesPage }),
     proCase: builder.query<ServiceCase, string>({
+      forceRefetch: () => true,
+      keepUnusedDataFor: 0,
       query: (id) => `/pro-services/admin/cases/${encodeURIComponent(id)}`,
       providesTags: ["ProServices"],
     }),
@@ -40,7 +44,7 @@ export const proServicesApi = baseApi.injectEndpoints({
       unknown,
       {
         id: string;
-        action: "quote" | "status" | "owner" | "ledger" | `documents/${string}`;
+        action: "quote" | "status" | "owner" | "ledger" | "verify-signatures" | "appointment" | `documents/${string}`;
         body: unknown;
       }
     >({
@@ -51,6 +55,13 @@ export const proServicesApi = baseApi.injectEndpoints({
         timeout: 15000,
       }),
       invalidatesTags: ["ProServices"],
+    }),
+    publishDocumentIntake: builder.mutation<{ version: string }, unknown>({
+      query: body => ({ url: '/pro-services/admin/document-intake', method: 'PUT', body, timeout: 15000 }),
+      invalidatesTags: ['ProServices'],
+    }),
+    documentAttachment: builder.mutation<{ url: string }, { id: string; index: number; digest: string }>({
+      query: ({ id, index, digest }) => ({ url: `/pro-services/admin/cases/${encodeURIComponent(id)}/attachments/${index}`, method: 'POST', body: { digest } }),
     }),
     configureProService: builder.mutation<
       unknown,
@@ -71,8 +82,9 @@ export const {
   useConfigureDocumentPacksMutation,
   usePreviewDocumentPacksMutation,
   useProCatalogueQuery,
-  useProCasesQuery,
+  useProCasesQuery, useExportCasesPageMutation,
   useProCaseQuery,
   useProCaseActionMutation,
   useConfigureProServiceMutation,
+  usePublishDocumentIntakeMutation, useDocumentAttachmentMutation,
 } = proServicesApi;

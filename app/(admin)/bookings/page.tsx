@@ -30,6 +30,8 @@ const statusLabel: Record<BookingStatus, string> = {
   cancelled: "Annulée",
   completed: "Terminée",
   expired: "Expirée",
+  no_show: "Passager absent",
+  boarding_uncertain: "Embarquement incertain",
 };
 
 const paymentLabel: Record<BookingPaymentStatus, string> = {
@@ -302,10 +304,10 @@ export default function BookingsPage() {
     {
       key: "status",
       header: "Statut",
-      sortValue: (booking) => statusLabel[booking.status],
+      sortValue: (booking) => statusLabel[booking.status] ?? booking.status,
       cell: (booking) => (
         <>
-          <span className={statusClass(booking.status)}>{statusLabel[booking.status]}</span>
+          <span className={statusClass(booking.status)}>{statusLabel[booking.status] ?? "Statut inconnu"}</span>
           {booking.rejectionReason ? (
             <>
               <br />

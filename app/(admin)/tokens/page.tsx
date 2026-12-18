@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Coins, Download, Info, SlidersHorizontal, Search } from "lucide-react";
 
-import { isAdminRole } from "@/lib/features/auth/adminRoles";
+import { isSuperAdminRole } from "@/lib/features/auth/adminRoles";
+import { FinanceOtpConfirmation } from '../payments/FinanceOtpConfirmation';
+import { adjustmentError, readAdjustmentIntent, type WalletAdjustmentIntent } from '@/lib/features/users/walletAdjustment';
 import { useExportAdminXlsMutation } from "@/lib/features/admin/exportApi";
 import {
   useAdjustAdminWalletMutation,
@@ -18,7 +20,7 @@ import {
   formatTokens,
   formatUser,
 } from "@/lib/features/finance/format";
-import { getApiErrorMessage } from "@/lib/utils/apiErrors";
+import { getApiErrorMessage, getApiErrorStatus } from "@/lib/utils/apiErrors";
 import { datedExportName, downloadBlob } from "@/lib/utils/downloadBlob";
 import type {
   WalletAccount,
@@ -65,7 +67,7 @@ export default function TokensPage() {
   const [exportError, setExportError] = useState<string | null>(null);
 
   const { data: profile } = useGetCurrentUserProfileQuery();
-  const canAdjustWallets = isAdminRole(profile?.user.role);
+  const canAdjustWallets = isSuperAdminRole(profile?.user.role);
 
   const balanceFiltered = balanceFilter !== "all";
   const accountsQuery = useGetAdminWalletAccountsQuery({
@@ -212,7 +214,7 @@ export default function TokensPage() {
 
       {!canAdjustWallets ? (
         <div className={styles.notice}>
-          Mode lecture seule : seuls les administrateurs peuvent ajuster un solde de jetons.
+          Mode lecture seule : seul le super administrateur peut ajuster un solde, avec confirmation SMS.
         </div>
       ) : null}
 
@@ -501,15 +503,37 @@ function AdjustmentModal({
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [requestId] = useState(() => globalThis.crypto.randomUUID());
+  const [otpCode, setOtpCode] = useState('');
+  const [pending, setPending] = useState<WalletAdjustmentIntent | null>(null);
+  const [problem, setProblem] = useState('');
+  const actionLock = useRef(false);
+  const { data: profile } = useGetCurrentUserProfileQuery();
+  const authorized = isSuperAdminRole(profile?.user.role);
   const [adjustWallet, state] = useAdjustAdminWalletMutation();
+  const payload = { amount: pending?.amount ?? Number(amount) * (direction === 'debit' ? -1 : 1),
+    reason: pending?.reason ?? reason.trim(), requestId: pending?.requestId ?? requestId };
+  const invalid = !pending && adjustmentError(payload.amount, reason, account.balance);
+  const storageKey = profile?.user.id ? `zwanga:admin-adjustment:${profile.user.id}:${account.userId}` : null;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const close = () => { if (!actionLock.current) onCloseRef.current(); };
+
+  useEffect(() => {
+    if (!storageKey) return;
+    try {
+      const restored = readAdjustmentIntent(sessionStorage.getItem(storageKey), account.userId);
+      if (restored) {
+        setPending(restored); setDirection(restored.amount < 0 ? 'debit' : 'credit');
+        setAmount(String(Math.abs(restored.amount))); setReason(restored.reason); setOtpCode('');
+      }
+    } catch { /* Storage access is checked again before any mutation. */ }
+  }, [storageKey, account.userId]);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCloseRef.current();
+      if (event.key === "Escape") close();
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -520,34 +544,39 @@ function AdjustmentModal({
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const numericAmount = Number(amount);
-    if (!Number.isFinite(numericAmount) || numericAmount <= 0 || reason.trim().length < 10) {
+    const numericAmount = Math.abs(payload.amount);
+    if (actionLock.current || !authorized || !storageKey || invalid || !/^\d{6}$/.test(otpCode)) {
       return;
     }
-    const signedAmount = direction === "credit" ? numericAmount : -numericAmount;
-    if (signedAmount < 0 && numericAmount > account.balance) return;
-    if (!(await confirmAction(`${direction === "credit" ? "Ajouter" : "Retirer"} ${formatTokens(numericAmount)} ${direction === "credit" ? "à" : "de"} ${formatUser(account.user)} ?`))) {
-      return;
-    }
+    actionLock.current = true;
     try {
+      if (!(await confirmAction(`${direction === "credit" ? "Ajouter" : "Retirer"} ${formatTokens(numericAmount)} ${direction === "credit" ? "à" : "de"} ${formatUser(account.user)} ?`))) return;
+      const intent = { ...payload, userId: account.userId };
+      try { sessionStorage.setItem(storageKey, JSON.stringify(intent)); }
+      catch { setProblem('Stockage de session indisponible : aucun ajustement envoyé.'); return; }
+      setPending(intent); setProblem('');
       await adjustWallet({
         userId: account.userId,
-        amount: signedAmount,
-        reason: reason.trim(),
-        requestId,
+        ...payload, otpCode,
       }).unwrap();
+      sessionStorage.removeItem(storageKey); setPending(null);
       onClose();
-    } catch {
-      // Error is rendered below.
+    } catch (failure) {
+      // Keep the original requestId after OTP rejection, especially after a lost reply.
+      if ([400, 404, 409, 422].includes(Number(getApiErrorStatus(failure)))) {
+        sessionStorage.removeItem(storageKey); setPending(null);
+      }
+      setProblem(getApiErrorMessage(failure, 'Résultat non confirmé. Redemandez un code puis réessayez la même opération sans la dupliquer.'));
+    } finally {
+      actionLock.current = false;
+      setOtpCode('');
     }
   };
-
-  const invalid = Number(amount) <= 0 || reason.trim().length < 10;
 
   if (typeof document === "undefined") return null;
 
   return createPortal(
-    <div className={styles.modalBackdrop} role="presentation" onMouseDown={() => onCloseRef.current()}>
+    <div className={styles.modalBackdrop} role="presentation" onMouseDown={close}>
       <form
         className={styles.modal}
         role="dialog"
@@ -569,32 +598,30 @@ function AdjustmentModal({
         <div className={styles.formGrid}>
           <label className={styles.field}>
             Opération
-            <select value={direction} onChange={(event) => setDirection(event.target.value as "credit" | "debit")}>
+            <select value={direction} disabled={!!pending || state.isLoading} onChange={(event) => { setDirection(event.target.value as "credit" | "debit"); setOtpCode(''); }}>
               <option value="credit">Crédit manuel</option>
               <option value="debit">Débit manuel</option>
             </select>
           </label>
           <label className={styles.field}>
             Nombre de jetons
-            <input type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
+            <input type="number" min="0.01" max="1000000" step="0.01" value={amount} onChange={(event) => { setAmount(event.target.value); setOtpCode(''); }} required disabled={!!pending || state.isLoading} />
           </label>
           <label className={`${styles.field} ${styles.fieldWide}`}>
             Motif d’audit
-            <textarea maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Minimum 10 caractères : correction, geste commercial, régularisation…" required />
+            <textarea maxLength={400} value={reason} onChange={(event) => { setReason(event.target.value); setOtpCode(''); }} placeholder="Minimum 10 caractères : correction, geste commercial, régularisation…" required disabled={!!pending || state.isLoading} />
           </label>
         </div>
         {direction === "debit" && Number(amount) > account.balance ? (
           <div className={styles.formError}>Le nombre de jetons à retirer dépasse le solde disponible.</div>
         ) : null}
-        {state.error ? (
-          <div className={styles.formError}>
-            {getApiErrorMessage(state.error, "L’ajustement a échoué.")}
-          </div>
-        ) : null}
+        {pending ? <p className={styles.helpText}>Demande conservée pour vérification. Réessayez la même opération avec un nouveau code ; son identifiant empêche un double ajustement.</p> : null}
+        {problem ? <div className={styles.formError} role="alert">{problem}</div> : null}
+        <FinanceOtpConfirmation intent={{ action: 'wallet_adjustment', targetId: account.userId, payload }} code={otpCode} onCode={setOtpCode} disabled={!authorized || !storageKey || !!invalid || state.isLoading} />
         <div className={styles.modalActions}>
-          <button type="button" className={styles.secondaryButton} onClick={() => onCloseRef.current()}>Annuler</button>
-          <button type="submit" className={direction === "debit" ? styles.dangerButton : styles.button} disabled={invalid || state.isLoading || (direction === "debit" && Number(amount) > account.balance)}>
-            {state.isLoading ? "Enregistrement…" : direction === "credit" ? "Créditer" : "Débiter"}
+          <button type="button" className={styles.secondaryButton} disabled={state.isLoading} onClick={close}>Fermer</button>
+          <button type="submit" className={direction === "debit" ? styles.dangerButton : styles.button} disabled={!authorized || !storageKey || !!invalid || state.isLoading || !/^\d{6}$/.test(otpCode)}>
+            {state.isLoading ? "Enregistrement…" : pending ? "Vérifier / réessayer la même opération" : direction === "credit" ? "Créditer" : "Débiter"}
           </button>
         </div>
       </form>

@@ -1,4 +1,9 @@
 "use client";
+import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
+import { canAccessMarketing, isMarketingManager } from "@/lib/features/auth/adminRoles";
+import { useMarketingBudgetQuery } from "@/lib/features/marketing/marketingApi";
+import { readTarget } from "@/lib/features/marketing/marketing";
+import { TargetLabel } from "../marketing/TargetFields";
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, CalendarClock, CheckCircle2, Save, Send, Smartphone } from "lucide-react";
@@ -91,7 +96,22 @@ export function CampaignEditor({
 }) {
   const loaded = useGetSmsCampaignQuery(id ?? "", { skip: !id });
   const campaign = id ? loaded.currentData : undefined;
-  const [draft, setDraft] = useState<Draft>({ name: "", message: "", audience: defaultAudience() });
+  const {data:profile}=useGetCurrentUserProfileQuery();
+  const manager=isMarketingManager(profile?.user.role);
+  const budget=useMarketingBudgetQuery(undefined,{skip:!manager});
+  const remaining=budget.error?0:budget.currentData?.remaining??0;
+  const [draft, setDraft] = useState<Draft>(()=>{
+    const audience=defaultAudience();
+    if(!id && canAccessMarketing(profile?.user.role) && typeof window!=="undefined"){
+      const target=readTarget(window.location.search);
+      if(target) {
+        audience.roles=target.role?[target.role]:[];
+        audience.segment=target.segment;
+        audience.zoneId=target.zoneId;
+      }
+    }
+    return { name:"",message:"",audience };
+  });
   const [estimate, setEstimate] = useState<SmsAudienceEstimate | null>(null);
   const [when, setWhen] = useState<"now" | "later">("now");
   const [scheduledLocal, setScheduledLocal] = useState("");
@@ -124,6 +144,8 @@ export function CampaignEditor({
   const outsideWindow = !inSendingWindow(scheduledIso ?? new Date().toISOString(), status.sendingWindow);
   const blockers = launchBlockers({ status, campaign, dirty, estimate, draft });
   if (scheduleProblem) blockers.push(scheduleProblem);
+  if (manager && (!remaining || (estimate?.credits??0)>remaining))
+    blockers.push("Le budget marketing restant ne permet pas cet envoi.");
 
   if (id && loaded.isLoading) return <Skeleton height={420} radius="var(--radius-lg)" />;
   if (id && loaded.error)
@@ -263,7 +285,7 @@ export function CampaignEditor({
                 <p className={styles.muted}>Le dernier test portait sur une version précédente : refaites-le.</p>
               ) : null}
             </div>
-            <button type="button" className={shared.secondaryButton} disabled={busy || !status.testPhone || !status.enabled || !status.configured || !draft.message.trim() || !draft.name.trim()} onClick={() => void sendTest()}>
+            <button type="button" className={shared.secondaryButton} disabled={busy || (manager && !remaining) || !status.testPhone || !status.enabled || !status.configured || !draft.message.trim() || !draft.name.trim()} onClick={() => void sendTest()}>
               {testing.isLoading ? "Envoi du test…" : "M’envoyer un test"}
             </button>
           </div>
@@ -296,7 +318,7 @@ export function CampaignEditor({
                 {estimate ? `${estimate.recipients.toLocaleString("fr-FR")} destinataires · ${costLabel(estimate.segments, estimate.credits)}` : "Audience en cours de calcul"}
               </p>
               <p className={styles.muted}>
-                {describeAudience(draft.audience)} · {length.segments} SMS par personne
+                {describeAudience(draft.audience)}<TargetLabel target={draft.audience}/> · {length.segments} SMS par personne
               </p>
               {blockers.length ? (
                 <ul className={styles.blockers} aria-label="Avant de pouvoir envoyer">

@@ -17,6 +17,9 @@ import {
 } from "@/lib/features/proServices/types";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
 import s from "./services.module.css";
+import { DocumentQuoteFields } from './DocumentQuoteFields';
+import { documentQuoteCosts } from '@/lib/features/proServices/documentQuoteCosts';
+import { calculateContractFees } from '@/lib/features/proServices/documentContract';
 
 type Row = InstallmentDraft & { key: number };
 
@@ -33,7 +36,7 @@ export function QuoteForm({
 }) {
   const [send, state] = useProCaseActionMutation();
   const [error, setError] = useState("");
-  const [total, setTotal] = useState(
+  const [manualTotal, setTotal] = useState(
     item.quote ? minorInput(item.quote.totalMinor) : "",
   );
   const [deposit, setDeposit] = useState(
@@ -55,11 +58,20 @@ export function QuoteForm({
     setError("");
     setRows((list) => list.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   };
+  const custody = offering?.terms?.custodyCodes ?? [];
+  const contract = offering?.terms?.documentContract;
+  const [prices, setPrices] = useState(() => item.application.documents.map(code => {
+    const line = item.quote?.costBreakdown?.documents.find(row => row.code === code);
+    return line ? minorInput(line.amountMinor) : '';
+  }));
+  const fees = contract && prices.every(price => parseMinor(price) !== null)
+    && prices.reduce((sum, price) => sum + minor(price), 0) <= 1_000_000_000
+    ? calculateContractFees(contract, prices) : null;
+  const total = contract ? (fees ? minorInput(fees.total) : '') : manualTotal;
   const totalMinor = parseMinor(total), depositMinor = parseMinor(deposit);
   const toSchedule =
     totalMinor === null || depositMinor === null ? null : totalMinor - depositMinor;
   const gap = scheduleGap(total, deposit, rows);
-  const custody = offering?.terms?.custodyCodes ?? [];
 
   return (
     <form
@@ -99,6 +111,10 @@ export function QuoteForm({
               validUntil: validUntil.toISOString(),
               installments,
               retainedDocuments,
+              ...(contract && { contractOffer: { city: String(data.get('city')).trim(),
+                expectedUpdatedAt: item.updatedAt, termsVersion: offering?.terms?.version,
+                requiredPieces: String(data.get('pieces')).split(/\r?\n/).map(piece => piece.trim()).filter(Boolean) } }),
+              ...(item.serviceCode === 'documents' ? documentQuoteCosts(data, item.application.documents, totalValue) : {}),
             },
           }).unwrap();
           onDone("Devis proposé au titulaire. Son acceptation reste indispensable.");
@@ -125,13 +141,14 @@ export function QuoteForm({
       )}
       <div className={s.columns3}>
         <label>
-          Total
+          {contract ? 'Total calculé' : 'Total'}
           <input
             name="total"
             inputMode="decimal"
             required
             placeholder="0,00"
             value={total}
+            readOnly={!!contract}
             onChange={(event) => {
               setError("");
               setTotal(event.target.value);
@@ -163,6 +180,20 @@ export function QuoteForm({
           </select>
         </label>
       </div>
+      {item.serviceCode === 'documents' && <DocumentQuoteFields item={item} offering={offering} currency={currency}
+        fees={fees} onPrice={(index, value) => {
+          const changed = prices.map((price, i) => i === index ? value : price);
+          setPrices(changed);
+        }} />}
+      {contract && <fieldset><legend>Contrat personnalisé · {offering?.terms?.version}</legend>
+        <div className={s.form}>
+          {!item.ownerId && <p className={s.error}>Rattachez le compte du demandeur avant de proposer ce contrat.</p>}
+          <label>Ville de signature<input name="city" minLength={2} maxLength={100} required defaultValue={item.quote?.contractOffer?.city} /></label>
+          <label>Pièces à fournir · une par ligne<textarea name="pieces" rows={5} required
+            defaultValue={item.quote?.contractOffer?.requiredPieces.join('\n') ?? 'Copie de la pièce d’identité\nTitre de propriété du véhicule'} /></label>
+          <span className={s.hint}>Adaptez la liste aux documents demandés. Précisez les catégories, références et tarifs dans le détail des prestations.</span>
+        </div>
+      </fieldset>}
       <label>
         Prestataire payé
         <input
@@ -184,10 +215,11 @@ export function QuoteForm({
         />
       </label>
       <label>
-        Date limite d’acceptation
+        {contract ? 'Date limite de vérification des signatures' : 'Date limite d’acceptation'}
         <input name="validUntil" type="datetime-local" required />
         <span className={s.hint}>
-          Passé cette date, le titulaire ne peut plus accepter le devis.
+          {contract ? 'Prévoyez le temps de relire, signer et vérifier les deux exemplaires avant cette date.' :
+            'Passé cette date, le titulaire ne peut plus accepter le devis.'}
         </span>
       </label>
 
@@ -344,7 +376,7 @@ export function QuoteForm({
         </p>
       )}
       <div className={s.actions}>
-        <button className={s.button} disabled={state.isLoading}>
+        <button className={s.button} disabled={state.isLoading || (!!contract && (!item.ownerId || !fees || fees.total !== totalMinor || !rows.length))}>
           {state.isLoading ? "Enregistrement…" : "Proposer le devis au titulaire"}
         </button>
         <button

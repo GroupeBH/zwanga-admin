@@ -59,6 +59,7 @@ export const getTripLifecycleStatus = (
   trip: Trip,
   now: Date = new Date()
 ): TripLifecycleStatus => {
+  if (trip.status === "expired") return "expired";
   if (trip.status === "cancelled") {
     return "cancelled";
   }

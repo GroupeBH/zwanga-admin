@@ -115,6 +115,7 @@ export default function CreditManagement() {
           </p>
         </div>
         <div className={assetStyles.headerActions}>
+          {access.refundRead ? <Link href="/zwanga-pro/refund-reviews" className={shared.secondaryButton}>Retours et revue financière</Link> : null}
           <button
             type="button"
             className={shared.secondaryButton}

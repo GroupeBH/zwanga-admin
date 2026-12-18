@@ -5,22 +5,21 @@ import { Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { isMarketerRole } from "@/lib/features/auth/adminRoles";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
 import { useGetStoreStatusQuery } from "@/lib/features/stores/storesApi";
 import { beginNavigation } from "@/app/components/navigation/NavigationLoader";
 
 import styles from "./CommandPalette.module.css";
-import { marketerGroups, navGroups, withStoreNavigation, matchesAdminPage } from "./navigation";
+import { workspaceGroups, withStoreNavigation, matchesAdminPage } from "./navigation";
 
 /* Ctrl/Cmd+K ou « / » ouvre une recherche de page: avec une trentaine
    d'ecrans, le menu seul oblige a defiler. */
 export const CommandPalette = () => {
   const router = useRouter();
   const { data: profile } = useGetCurrentUserProfileQuery();
-  const stores = useGetStoreStatusQuery(undefined, { skip: !profile });
+  const stores = useGetStoreStatusQuery(undefined, { skip: !profile || profile.user.passwordChangeRequired });
   const groups = useMemo(() => withStoreNavigation(
-    isMarketerRole(profile?.user.role) ? marketerGroups : navGroups,
+    workspaceGroups(profile?.user.role),
     stores.data?.permissions ?? [],
   ), [profile?.user.role, stores.data?.permissions]);
   const [open, setOpen] = useState(false);

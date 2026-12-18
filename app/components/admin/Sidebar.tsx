@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { isMarketerRole } from "@/lib/features/auth/adminRoles";
+import { isAdminRole } from "@/lib/features/auth/adminRoles";
 import { useGetPendingKycsQuery } from "@/lib/features/kyc/kycApi";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
 import { useGetStoreStatusQuery } from "@/lib/features/stores/storesApi";
@@ -16,7 +16,7 @@ import { setSidebarOpen } from "@/lib/features/ui/uiSlice";
 import { useAppDispatch, useAppSelector } from "@/lib/hooks";
 
 import styles from "./Sidebar.module.css";
-import { isNavItemActive, marketerGroups, navGroups, withStoreNavigation, type BadgeKey } from "./navigation";
+import { isNavItemActive, workspaceGroups, withStoreNavigation, type BadgeKey } from "./navigation";
 import { X } from "lucide-react";
 
 interface SidebarProps {
@@ -33,9 +33,9 @@ export const Sidebar = ({ isCompactViewport }: SidebarProps) => {
     setSearch(window.location.search);
   }, [pathname]);
   const { data: profile } = useGetCurrentUserProfileQuery();
-  const marketer = isMarketerRole(profile?.user.role);
-  const stores = useGetStoreStatusQuery(undefined, { skip: !profile });
-  const groups = withStoreNavigation(marketer ? marketerGroups : navGroups, stores.data?.permissions ?? []);
+  const skipAdminQueries = !isAdminRole(profile?.user.role) || !!profile?.user.passwordChangeRequired;
+  const stores = useGetStoreStatusQuery(undefined, { skip: !profile || profile.user.passwordChangeRequired });
+  const groups = withStoreNavigation(workspaceGroups(profile?.user.role), stores.data?.permissions ?? []);
   /* Le badge annonce les signalements a traiter: le filtre serveur evite de
      rapatrier tout l'historique pour n'en compter qu'une partie. */
   const { data: pendingReports } = useGetReportsQuery(
@@ -43,15 +43,15 @@ export const Sidebar = ({ isCompactViewport }: SidebarProps) => {
       status: "pending",
       limit: 1,
     },
-    { skip: marketer }
+    { skip: skipAdminQueries }
   );
-  const { data: kyc } = useGetPendingKycsQuery(undefined, { skip: marketer });
+  const { data: kyc } = useGetPendingKycsQuery(undefined, { skip: skipAdminQueries });
   const { data: fundingRequests } = useGetDocumentFundingRequestsQuery(undefined, {
-    skip: marketer,
+    skip: skipAdminQueries,
   });
   const { data: tripsData } = useGetAllTripsQuery(
     { page: 1, limit: 100 },
-    { skip: marketer }
+    { skip: skipAdminQueries }
   );
   const { data: tripRequestsData } = useGetAllTripRequestsQuery(
     {
@@ -59,7 +59,7 @@ export const Sidebar = ({ isCompactViewport }: SidebarProps) => {
       limit: 100,
       status: "all",
     },
-    { skip: marketer }
+    { skip: skipAdminQueries }
   );
 
   const pendingBookingsCount = useMemo(() => {

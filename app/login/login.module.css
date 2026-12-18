@@ -102,6 +102,16 @@
   text-decoration: underline;
 }
 
+.success {
+  color: #b5f5da;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  border-radius: 14px;
+  border: 1px solid rgba(61, 213, 152, 0.32);
+  padding: 10px 12px;
+  background: rgba(61, 213, 152, 0.1);
+}
+
 .error {
   color: var(--color-danger);
   font-size: 0.85rem;

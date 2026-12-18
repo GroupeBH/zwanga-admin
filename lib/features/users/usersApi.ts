@@ -69,7 +69,7 @@ export interface CreateAdminAccountPayload {
   firstName: string;
   lastName: string;
   defaultPassword: string;
-  role?: "admin" | "marketer";
+  role?: "admin" | "marketer" | "marketing_manager";
 }
 
 export interface ResetAdminAccountPasswordPayload {

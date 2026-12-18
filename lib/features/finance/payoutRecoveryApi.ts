@@ -65,7 +65,7 @@ export const payoutRecoveryApi = baseApi.injectEndpoints({
     }),
     closeDriverPayoutIncident: builder.mutation<
       RecoveryWithdrawal,
-      { id: string; body: { reason: string; evidenceReference: string } }
+      { id: string; body: { reason: string; evidenceReference: string; otpCode: string } }
     >({
       query: ({ id, body }) => ({
         url: `${payoutPath({ kind: "driver", id })}/close-late-success`,

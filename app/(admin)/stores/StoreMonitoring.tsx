@@ -26,6 +26,8 @@ import {
   STORE_DOWNLOAD_REFRESH,
 } from "@/lib/features/stores/storePresentation";
 import {
+  alertSeverity,
+  lastCompletedImport,
   cohortFunnel,
   dayRange,
   freshness,
@@ -216,9 +218,9 @@ export function StoreMonitoring({
   const activeAlerts = (alerts.data?.items ?? []).filter(
     (a) => !filters.platform || a.platform === filters.platform,
   );
-  const freshRows = (board?.freshness ?? []).map((f) => ({
+  const freshRows = (board?.freshness ?? []).filter((f) => !filters.platform || f.platform === filters.platform).map((f) => ({
     ...f,
-    fresh: freshness(f.completedAt, f.state, now),
+    fresh: freshness(f.completedAt, f.state, now, f.errorCode),
   }));
   const overall = worst([
     ...(diagnostics.error || dashboard.error || downloads.error ? ['warning' as MonitorTone] : []),
@@ -311,6 +313,7 @@ export function StoreMonitoring({
           const health = sources ? sourceHealth(sources) : null;
           const caps = Object.values(integration?.capabilities ?? {});
           const tasks = freshRows.filter((f) => f.platform === p.platform);
+          const lastImport = integration?.lastSync ?? lastCompletedImport(tasks);
           return (
             <article
               key={p.platform}
@@ -335,12 +338,9 @@ export function StoreMonitoring({
                   <dd>{p.appId ?? "Non configurée"}</dd>
                 </div>
                 <div>
-                  <dt>Dernier import</dt>
-                  <dd title={dateLabel(integration?.lastSync)}>
-                    {integration ? relativeTime(integration.lastSync, now) : relativeTime(
-                      tasks.map((t) => t.completedAt).filter(Boolean).sort().pop(),
-                      now,
-                    )}
+                  <dt>Dernier import réussi</dt>
+                  <dd title={dateLabel(lastImport)}>
+                    {relativeTime(lastImport, now)}
                   </dd>
                 </div>
                 <div>
@@ -402,7 +402,9 @@ export function StoreMonitoring({
             foot={
               <>
                 {m.period.observedDays} / {m.period.expectedDays} jours renseignés
-                {m.period.availability !== "available" && " · données partielles"}
+                {m.period.availability === "partial" && " · données partielles"}
+                {m.period.availability === "unavailable" && " · aucune donnée sur la période"}
+                {m.latest ? ` · dernier jour publié pour ces filtres le ${shortDate(m.latest.date)}` : " · aucun jour importé pour ces filtres"}
                 {m.stats && ` · pic ${formatCount(m.stats.peak.value)} le ${shortDate(m.stats.peak.date)}`}
               </>
             }
@@ -454,7 +456,7 @@ export function StoreMonitoring({
             value={formatCount(activeAlerts.length)}
             foot={
               activeAlerts.length
-                ? `${activeAlerts.filter((a) => a.severity === "critical").length} critiques`
+                ? `${activeAlerts.filter((a) => severityTone(a.severity) === "critical").length} critiques`
                 : "Aucun diagnostic en cours"
             }
           />
@@ -695,7 +697,7 @@ export function StoreMonitoring({
                       <Dot platform={a.platform} />· {TASK_LABEL[a.task] ?? a.task}
                     </span>
                     <span>{storeIssueMessage(a.code)}</span>
-                    <StatusBadge tone={severityTone(a.severity)}>{ALERT_SEVERITY_LABEL[a.severity] ?? a.severity}</StatusBadge>
+                    <StatusBadge tone={severityTone(a.severity)}>{ALERT_SEVERITY_LABEL[alertSeverity(a.severity)] ?? a.severity}</StatusBadge>
                   </li>
                 ))}
               </ul>
@@ -723,7 +725,7 @@ export function StoreMonitoring({
                           <Dot platform={j.platform} />
                           <small>{TASK_LABEL[j.task] ?? j.task}</small>
                         </td>
-                        <td><StatusBadge tone={jobTone(j.state)}>{stateLabel(j.state)}</StatusBadge></td>
+                        <td><StatusBadge tone={jobTone(j.state)}>{j.errorCode === "STORE_PARTIAL_IMPORT" && j.state === "failed" ? "Import incomplet" : stateLabel(j.state)}</StatusBadge></td>
                         <td className={styles.num}>{j.attempts}</td>
                         <td>{j.errorCode ? storeIssueMessage(j.errorCode) : <span className={styles.dash}>—</span>}</td>
                       </tr>

@@ -80,6 +80,7 @@ function renderFiche(user, kycDocuments = []) {
     '@/app/components/ui/Feedback': { confirmAction: async options => { confirms.push(options); return true; }, notify: (message, tone) => notes.push([message, tone]) },
     './UserActivity': { default: () => null, ToneBadge: () => null, isActivityView: value => value === 'trips' },
     './UserFinancialActions': () => null, './UserKycDecision': () => null, './UserPhoneVerification': () => null, './UserReferrals': () => null,
+    './UserDriverCard': () => null,
   }).default;
   const render = () => { cursor = 0; return nodes(Page({ userId: user.id })); };
   return { render, calls, confirms, notes, url };
