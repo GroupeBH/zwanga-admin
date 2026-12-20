@@ -49,7 +49,7 @@ export function DocumentContractPanel({ item, onDone }: { item: ServiceCase; onD
   const pending = !!item.awaitingSignatures && !item.acceptedAt && item.status === 'quoted';
   return <section className={s.block}>
     <h3>{contract.verified ? 'Signatures vérifiées' : pending ? quote.intake ? 'Contrat signé par le demandeur' : 'Accord de principe reçu' : 'Projet non signable'}</h3>
-    {quote.intake && <IntakeAppointment key={slot?.id} item={item} onDone={onDone} />}
+    {quote.intake && <IntakeAppointment item={item} onDone={onDone} />}
     {!quote.intake && <p>Accord du {new Date(contract.approvedAt).toLocaleString('fr-FR')} · Version {quote.version}</p>}
     {contract.verified && <p>Signé le {contract.verified.signedOn.split('-').reverse().join('/')}</p>}
     <details><summary>Lire le texte approuvé</summary>

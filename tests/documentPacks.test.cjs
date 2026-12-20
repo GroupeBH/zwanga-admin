@@ -179,3 +179,48 @@ test('editor requires preview, invalidates it on edits, keeps drafts on catalogu
     assert.equal(render().some(n => n.type === 'form'), false);
   } finally { global.FormData = FormDataOriginal; }
 });
+
+test('a mobile reply or a competing proposal preserves drafts and blocks replacement until reviewed', async () => {
+  const slots = [];
+  let i = 0;
+  const react = {
+    useRef: initial => ({ current: initial }),
+    useState(initial) {
+      const index = i++;
+      if (!(index in slots)) slots[index] = initial;
+      return [slots[index], next => { slots[index] = next; }];
+    },
+  };
+  const jsx = (type, props) => ({ type, props });
+  const actions = [];
+  const { IntakeAppointment } = load('app/(admin)/pro-services/IntakeAppointment.tsx', {
+    react, 'react/jsx-runtime': { jsx, jsxs: jsx },
+    '@/lib/utils/apiErrors': { getApiErrorMessage: () => 'error' },
+    '@/lib/features/proServices/proServicesApi': {
+      useDocumentAttachmentMutation: () => [null, {}],
+      useProCaseActionMutation: () => [arg => ({ unwrap: async () => actions.push(arg) }), {}],
+    },
+  });
+  const slot = { id: 'slot1', state: 'proposed', startsAt: '2030-02-04T09:00:00Z', address: 'Original' };
+  const item = { id: 'case', awaitingSignatures: true,
+    quote: { intake: { appointment: slot }, contract: { digest: 'test' } } };
+  const view = () => { i = 0; return nodes(IntakeAppointment({ item, onDone() {} })); };
+  const field = name => view().find(n => n.props?.name === name).props;
+  const action = label => view().find(n => n.type === 'button' && n.props.children === label).props;
+  field('address').onChange({ target: { value: 'New address' } });
+  field('startsAt').onChange({ target: { value: '2030-02-04T11:00' } });
+  for (const change of [{ state: 'confirmed' }, { id: 'slot2', state: 'proposed' }]) {
+    Object.assign(slot, change);
+    assert.equal(action('Proposer le rendez-vous').disabled, true);
+    assert.equal(field('address').value, 'New address');
+    assert.equal(field('startsAt').value, '2030-02-04T11:00');
+    await view().find(n => n.type === 'form').props.onSubmit({ preventDefault() {} });
+    assert.equal(actions.length, 0);
+    action('Conserver ma saisie').onClick();
+    assert.ok(!action('Proposer le rendez-vous').disabled);
+  }
+  slot.state = 'reschedule';
+  action('Abandonner ma saisie').onClick();
+  assert.equal(field('address').value, slot.address);
+  assert.equal(field('startsAt').value, '');
+});

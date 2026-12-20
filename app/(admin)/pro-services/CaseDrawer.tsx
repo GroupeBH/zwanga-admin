@@ -23,7 +23,7 @@ export function CaseDrawer({ id, row, catalogue, onClose }: {
     pollingInterval: 30000,
     skipPollingIfUnfocused: true,
   });
-  const item = detail.isError ? undefined : detail.currentData;
+  const item = detail.currentData;
   const ref = useRef<HTMLElement>(null);
   useDialogFocus(true, ref, onClose);
 
@@ -104,12 +104,14 @@ export function CaseDrawer({ id, row, catalogue, onClose }: {
           </div>
         )}
         {item && (
+          <div style={{ display: detail.isError ? "none" : "contents" }}>
           <CaseDetail
             key={item.id}
             item={item}
             offering={offering(item.serviceCode)}
             documentLabel={documentLabel}
           />
+          </div>
         )}
       </aside>
     </div>
