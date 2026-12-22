@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { confirmAction, notify } from "@/app/components/ui/Feedback";
 import { getApiErrorMessage } from "@/lib/utils/apiErrors";
-import { dateFr, momentFr, numberFr as n, type Budget } from "@/lib/features/marketing/marketing";
+import { auditLabel, dateFr, momentFr, numberFr as n, type Budget } from "@/lib/features/marketing/marketing";
 import {
   useMarketingAuditQuery,
   useMarketingBudgetQuery,
@@ -57,30 +57,6 @@ function BudgetForm({ budget }: { budget: Budget }) {
   );
 }
 
-const events: Record<string, string> = {
-  "report.export": "Rapport exporté",
-  "promotion.proposed": "Promotion proposée",
-  "promotion.withdrawn": "Proposition retirée",
-  "promotion.approved": "Promotion approuvée",
-  "promotion.rejected": "Promotion refusée",
-  "budget.change": "Plafond SMS modifié",
-  "field.target": "Objectif terrain fixé",
-  "field.zones": "Zones d’un agent modifiées",
-  "mobile.campaign.save": "Brouillon push enregistré",
-  "mobile.campaign.approve": "Push approuvé",
-  "mobile.campaign.launch": "Push lancé",
-  "mobile.campaign.cancel": "Push annulé",
-  "sms.launch": "Campagne SMS lancée",
-  "sms.create": "Brouillon SMS créé",
-  "sms.update": "Brouillon SMS modifié",
-  "sms.test_started": "Test SMS lancé",
-  "sms.test_sent": "Test SMS envoyé",
-  "sms.cancel": "Campagne SMS annulée",
-  "sms.resume": "Campagne SMS reprise",
-  "sms.manager_budget_exhausted": "Plafond SMS atteint",
-  "sms.scheduled_paused": "Envoi programmé suspendu",
-  "sms.scheduled_started": "Envoi programmé lancé",
-};
 export function Activity({ superAdmin }: { superAdmin: boolean }) {
   const [page, setPage] = useState(1);
   const history = useMarketingAuditQuery({ page, limit: pageSize }, { refetchOnMountOrArgChange: true });
@@ -148,7 +124,7 @@ export function Activity({ superAdmin }: { superAdmin: boolean }) {
                   <tbody>
                     {history.currentData.items.map((row) => (
                       <tr key={row.id}>
-                        <th>{events[row.action] ?? row.action}</th>
+                        <th>{auditLabel(row.action)}</th>
                         <td>{momentFr(row.createdAt)}</td>
                         <td title={row.actorId ?? undefined}>{row.actorId?.slice(0, 8) ?? "Système"}</td>
                         <td title={row.targetId ?? undefined}>{row.targetId?.slice(0, 8) ?? "—"}</td>

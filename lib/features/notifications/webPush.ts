@@ -33,7 +33,10 @@ export function useAdminWebPush(userId?: string, allowed = false) {
       if(!cancelled) setActive(true);
     }
     void restore().catch(()=>{ if(!cancelled) setProblem('Impossible de vérifier les alertes navigateur. Réessayez.'); });
-    const receive=(event:MessageEvent)=>{ if(event.data?.type==='admin-field-request') dispatch(baseApi.util.invalidateTags(['Notifications','FieldAgents'])); };
+    const receive=(event:MessageEvent)=>{
+      if(event.data?.type==='admin-field-request') dispatch(baseApi.util.invalidateTags(['Notifications','FieldAgents']));
+      if(event.data?.type==='admin-rescue-support') dispatch(baseApi.util.invalidateTags(['Notifications','Support']));
+    };
     navigator.serviceWorker.addEventListener('message',receive);
     return ()=>{cancelled=true;navigator.serviceWorker.removeEventListener('message',receive);};
   },[userId,allowed,config?.enabled,subscribe,dispatch]);

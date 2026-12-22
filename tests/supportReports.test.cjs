@@ -45,6 +45,14 @@ const ticket = { id: 'ticket-1', userId: 'user-1', subject: 'Ticket API', priori
 const reportPage = { reports: [report], total: 123, page: 1, limit: 20 };
 const ticketPage = { data: [ticket], total: 87, page: 1, limit: 20, meta: { total: 87, page: 1, limit: 20 } };
 
+test('a rescue notice opens its local support ticket and ignores malformed or unrelated targets', () => {
+  const { rescueSupportHref } = loader()('lib/features/notifications/rescueSupport.ts');
+  const id = '3a77946b-0bfb-49b3-bcc7-a3740bf6c181';
+  assert.equal(rescueSupportHref({ type: 'rescue_support_alert', ticketId: id }), '/support?ticket=' + id);
+  assert.equal(rescueSupportHref({ type: 'rescue_support_alert', ticketId: '../private' }), '/support');
+  assert.equal(rescueSupportHref({ type: 'field_request_created', ticketId: id }), null);
+});
+
 function httpHarness(t) {
   const oldFetch = global.fetch, oldBase = process.env.NEXT_PUBLIC_API_PUBLIC_URL;
   process.env.NEXT_PUBLIC_API_PUBLIC_URL = 'https://backend.invalid/api/v1';

@@ -158,6 +158,35 @@ export const momentFr = (value: string) =>
     dateStyle: "short",
     timeStyle: "short",
   });
+/** Libellés du journal marketing, partagés par le journal et le profil du responsable. */
+export const AUDIT_EVENTS: Readonly<Record<string, string>> = {
+  "report.export": "Rapport exporté",
+  "promotion.proposed": "Promotion proposée",
+  "promotion.withdrawn": "Proposition retirée",
+  "promotion.approved": "Promotion approuvée",
+  "promotion.rejected": "Promotion refusée",
+  "budget.change": "Plafond SMS modifié",
+  "field.target": "Objectif terrain fixé",
+  "field.zones": "Zones d’un agent modifiées",
+  "mobile.campaign.save": "Brouillon push enregistré",
+  "mobile.campaign.approve": "Push approuvé",
+  "mobile.campaign.launch": "Push lancé",
+  "mobile.campaign.cancel": "Push annulé",
+  "sms.launch": "Campagne SMS lancée",
+  "sms.create": "Brouillon SMS créé",
+  "sms.update": "Brouillon SMS modifié",
+  "sms.test_started": "Test SMS lancé",
+  "sms.test_sent": "Test SMS envoyé",
+  "sms.cancel": "Campagne SMS annulée",
+  "sms.resume": "Campagne SMS reprise",
+  "sms.manager_budget_exhausted": "Plafond SMS atteint",
+  "sms.scheduled_paused": "Envoi programmé suspendu",
+  "sms.scheduled_started": "Envoi programmé lancé",
+};
+export const auditLabel = (action: string) => AUDIT_EVENTS[action] ?? action;
+/** Les actions d'une personne dans une page du journal, les plus récentes d'abord. */
+export const actionsBy = (items: readonly Audit[], actorId: string, max = 5) =>
+  items.filter((item) => item.actorId === actorId).slice(0, max);
 
 export function campaignLink(channel: "sms" | "push", audience: Audience) {
   const params = new URLSearchParams(channel === "sms" ? "campagne=nouvelle" : "tab=campaigns&nouvelle=1");

@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { Settings } from "lucide-react";
 
-import { getAdminRoleLabel } from "@/lib/features/auth/adminRoles";
+import { getAdminRoleLabel, isMarketingManager } from "@/lib/features/auth/adminRoles";
 import { useGetCurrentUserProfileQuery } from "@/lib/features/profile/profileApi";
 
 import shared from "../styles/page.module.css";
+import ManagerProfile from "./ManagerProfile";
 
 const statusLabel: Record<string, string> = {
   active: "Actif",
@@ -25,6 +26,8 @@ export default function ProfilePage() {
   }
 
   const { user, stats } = profile;
+  // Le responsable marketing a son propre profil : ses espaces, son plafond SMS et ses actions.
+  if (isMarketingManager(user.role)) return <ManagerProfile user={user} />;
 
   return (
     <div className={shared.page}>

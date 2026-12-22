@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Info, RotateCcw } from "lucide-react";
 
 import {
@@ -90,6 +91,18 @@ const formatPerson = (
 ) => (person ? `${person.firstName} ${person.lastName}`.trim() : fallback);
 
 const LIMIT = 20;
+
+// A notification may open another ticket without unmounting the support page.
+function TicketLocation({ select, show }: { select: (id: string) => void; show: (open: boolean) => void }) {
+  const id = useSearchParams()?.get("ticket");
+  useEffect(() => {
+    if (id && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) {
+      select(id);
+      show(true);
+    }
+  }, [id, select, show]);
+  return null;
+}
 
 export default function SupportPage() {
   const [statusFilter, setStatusFilter] = useUrlState<SupportTicketStatus | "all">("statut", "all");
@@ -488,6 +501,7 @@ export default function SupportPage() {
 
   return (
     <div className={shared.page}>
+      <Suspense fallback={null}><TicketLocation select={setOpenTicketId} show={setMobileDetail} /></Suspense>
       <section className={shared.section}>
         <div className={shared.sectionHeader}>
           <div>

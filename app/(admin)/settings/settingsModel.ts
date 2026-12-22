@@ -37,7 +37,7 @@ export const ROLE_INFO: Record<TeamRole, RoleInfo> = {
     count: ["resp. marketing", "resp. marketing"],
     icon: Megaphone,
     tone: "manager",
-    scope: "Statistiques agrégées, préparation des campagnes et propositions de promotions.",
+    scope: "Statistiques agrégées, trajets en direct, rapports, croissance des stores, agents de terrain, campagnes et propositions de promotions.",
   },
   marketer: {
     label: "Marketeur",

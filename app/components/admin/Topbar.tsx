@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { rescueSupportHref } from "@/lib/features/notifications/rescueSupport";
 import { useAdminWebPush } from "@/lib/features/notifications/webPush";
 import { notify } from "@/app/components/ui/Feedback";
 import { usePathname, useRouter } from "next/navigation";
@@ -58,6 +59,8 @@ const NOTIFICATION_TARGETS: Array<{ pattern: RegExp; href: string }> = [
 ];
 
 const resolveNotificationTarget = (notification: AdminNotification) => {
+  const supportTarget = rescueSupportHref(notification.data);
+  if (supportTarget) return supportTarget;
   const refundTarget = refundNotificationHref(notification.data);
   if (refundTarget) return refundTarget;
   const type =
@@ -175,10 +178,13 @@ export const Topbar = () => {
   const seenRequests = useRef<{user?: string; ids: Set<string>} | null>(null);
   useEffect(() => {
     if (marketer || !notificationsData || !profile?.user.id) return;
-    const requests=notificationsData.notifications.filter(n=>n.data?.type==='field_request_created');
+    const requests=notificationsData.notifications.filter(n=>n.data?.type==='field_request_created' || n.data?.type==='rescue_support_alert');
     if (seenRequests.current?.user===profile.user.id) {
-      const fresh=requests.find(n=>!n.isRead && !seenRequests.current!.ids.has(n.id));
-      if (fresh) notify(<Link href={resolveNotificationTarget(fresh) ?? '/demandes-agents'}>{fresh.title} — Voir la demande</Link>,'info');
+      const fresh = requests.filter(n => !n.isRead && !seenRequests.current!.ids.has(n.id));
+      const rescue = fresh.find(n => n.data?.type === 'rescue_support_alert');
+      if (rescue) notify(<Link href={rescueSupportHref(rescue.data) ?? '/support'}>Véhicule de secours · Ouvrir le ticket urgent</Link>, 'error');
+      const field = fresh.find(n => n.data?.type === 'field_request_created');
+      if (field) notify(<Link href={resolveNotificationTarget(field) ?? '/demandes-agents'}>{field.title} — Voir la demande</Link>, 'info');
     }
     seenRequests.current={user:profile.user.id,ids:new Set(requests.map(n=>n.id))};
   },[notificationsData,profile?.user.id,marketer]);

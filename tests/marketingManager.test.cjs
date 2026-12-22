@@ -151,7 +151,8 @@ test('the manager steers field teams in the shared page, without account, card o
   assert.match(read('app/(admin)/terrain-agents/RequestsPanel.tsx'), /request\.status === 'PENDING' && readOnly \?/);
   // Sans montant, le classement annonce seulement le lauréat.
   assert.match(read('app/(admin)/terrain-agents/RankingPanel.tsx'), /data\.bonus\.amountTokens === undefined/);
-  assert.match(read('app/(admin)/marketing/Activity.tsx'), /"field\.target": "Objectif terrain fixé"/);
+  assert.equal(marketing.auditLabel('field.target'), 'Objectif terrain fixé');
+  assert.match(read('app/(admin)/marketing/Activity.tsx'), /\{auditLabel\(row\.action\)\}/);
 });
 
 test('the stores page opens on growth and keeps the manager to growth and reviews', () => {
@@ -161,4 +162,38 @@ test('the stores page opens on growth and keeps the manager to growth and review
   assert.match(page, /useState\("growth"\)/);
   // L'alerte technique sur les imports ne s'adresse qu'aux comptes qui les suivent.
   assert.match(page, /!status\.data\?\.scheduled && can\("store\.sync\.read"\)/);
+});
+
+test('the manager profile lists only the screens of the menu and shows only their own journal actions', () => {
+  const profile = load('app/(admin)/profile/profileModel.ts', {
+    '@/app/components/admin/navigation': nav,
+    '@/lib/features/marketing/marketing': marketing,
+  });
+  const hrefs = permissions => profile.managerWorkspaces(manager, permissions).map(w => w.href);
+  assert.deepEqual(hrefs([]), ['/marketing', '/marketing/trajets', '/marketing/rapports', '/terrain-agents', '/sms-marketing']);
+  // Stores et supervision mobile n'apparaissent qu'avec les permissions renvoyées par l'API.
+  assert.deepEqual(hrefs(['store.analytics.read', 'mobile.campaigns.read']).slice(-2), ['/stores', '/mobile-operations']);
+  for (const workspace of profile.managerWorkspaces(manager, ['store.analytics.read', 'mobile.campaigns.read'])) {
+    assert.ok(workspace.description, workspace.href);
+    assert.ok(roles.allowsWorkspace(manager, workspace.href), workspace.href);
+  }
+
+  const rows = [
+    { id: '1', createdAt: '2026-12-21T10:00:00Z', actorId: 'me', action: 'report.export', targetId: null },
+    { id: '2', createdAt: '2026-12-21T09:00:00Z', actorId: 'other', action: 'sms.launch', targetId: null },
+    { id: '3', createdAt: '2026-12-21T08:00:00Z', actorId: 'me', action: 'unknown.action', targetId: null },
+    { id: '4', createdAt: '2026-12-21T07:00:00Z', actorId: null, action: 'sms.scheduled_started', targetId: null },
+  ];
+  assert.deepEqual(marketing.actionsBy(rows, 'me').map(r => r.id), ['1', '3']);
+  assert.deepEqual(marketing.actionsBy(rows, 'me', 1).map(r => r.id), ['1']);
+  assert.equal(marketing.auditLabel('report.export'), 'Rapport exporté');
+  assert.equal(marketing.auditLabel('unknown.action'), 'unknown.action');
+
+  assert.deepEqual(profile.budgetGauge({ dailyCredits: 0, used: 0, remaining: 0 }), { usedPercent: 0, tone: 'empty' });
+  assert.deepEqual(profile.budgetGauge({ dailyCredits: 100, used: 40, remaining: 60 }), { usedPercent: 40, tone: 'success' });
+  assert.deepEqual(profile.budgetGauge({ dailyCredits: 100, used: 85, remaining: 15 }), { usedPercent: 85, tone: 'warning' });
+  assert.deepEqual(profile.budgetGauge({ dailyCredits: 100, used: 120, remaining: 0 }), { usedPercent: 100, tone: 'danger' });
+
+  const page = fs.readFileSync(path.join(__dirname, '..', 'app/(admin)/profile/page.tsx'), 'utf8');
+  assert.match(page, /if \(isMarketingManager\(user\.role\)\) return <ManagerProfile user=\{user\} \/>;/);
 });

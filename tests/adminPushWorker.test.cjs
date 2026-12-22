@@ -26,6 +26,19 @@ test('an open admin tab is refreshed and focused when its notification is clicke
  await sw.run('notificationclick',{notification:{data:{path:'/demandes-agents'},close:()=>{}}});
  assert.equal(focused,true);assert.equal(navigated[0],'https://admin.example.test/demandes-agents');assert.equal(sw.opened.length,0);
 });
+test('an urgent rescue opens the ticket on this site without disclosing the passenger',async()=>{
+ const messages=[],sw=worker([{url:'https://other.invalid/',postMessage:m=>messages.push(m)}]);
+ const ticketId='bd0f8383-925a-4a14-9f22-08911739faae';
+ await sw.run('push',{data:{json:()=>({type:'rescue_support_alert',ticketId,body:'private',requestId:'other'})}});
+ const [title,options]=sw.shown[0];
+ assert.match(title,/Urgent/);
+ assert.equal(messages[0].type,'admin-rescue-support');
+ assert.ok(!JSON.stringify(options).includes('private'));
+ await sw.run('notificationclick',{notification:{data:options.data,close:()=>{}}});
+ assert.equal(sw.opened[0],'https://admin.example.test/support?ticket='+ticketId);
+ await sw.run('push',{data:{json:()=>({type:'rescue_support_alert',ticketId:'../wrong'})}});
+ assert.equal(sw.shown[1][1].data.path,'/support');
+});
 test('malformed payloads and forged external links always open the local inbox',async()=>{
  const sw=worker();await sw.run('push',{data:{json:()=>{throw Error('malformed');}}});
  assert.equal(sw.shown[0][1].data.path,'/demandes-agents');
